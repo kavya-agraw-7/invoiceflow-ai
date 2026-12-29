@@ -1,0 +1,29 @@
+# Environment & secrets
+.env
+.env.*
+!.env.example
+
+# Python
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# Node / Vite
+frontend/node_modules/
+frontend/dist/
+
+# Runtime SQLite & uploaded PDFs
+*.db
+*.db-wal
+*.db-shm
+*.sqlite*
+uploads/
+
+# Backups / logs / OS / editors
+backend_backup/
+*.log
+.DS_Store
+Thumbs.db
+.vscode/

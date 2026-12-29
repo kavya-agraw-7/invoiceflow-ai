@@ -1,0 +1,6 @@
+name,tax_id,email,status,payment_terms_days,is_synthetic
+Apex Cloud Infrastructure Inc.,US-94-3829104,billing@apexcloud-synthetic.example,ACTIVE,30,True
+Northstar Office Supplies LLC,US-71-8841209,ar@northstarsupplies-synthetic.example,ACTIVE,30,True
+Meridian Data Analytics Corp,US-52-1904432,invoices@meridiandata-synthetic.example,ACTIVE,45,True
+Summit Logistics Partners Ltd,US-33-6012948,finance@summitlogistics-synthetic.example,ACTIVE,30,True
+Legacy Hardware Systems Inc,US-19-4402811,accounts@legacyhw-synthetic.example,SUSPENDED,30,True

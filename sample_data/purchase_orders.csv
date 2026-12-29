@@ -1,0 +1,5 @@
+po_number,vendor_name,description,currency,total_amount,invoiced_amount,status,is_synthetic
+PO-2026-1001,Apex Cloud Infrastructure Inc.,Annual Enterprise Cloud Hosting & Managed Kubernetes Cluster (Synthetic),USD,100000.0,0.0,OPEN,True
+PO-2026-1002,Northstar Office Supplies LLC,Q1 Ergonomic Workstations & Office Equipment (Synthetic),USD,25000.0,0.0,OPEN,True
+PO-2026-1003,Meridian Data Analytics Corp,Enterprise BI Data Pipeline Implementation & Advisory (Synthetic),USD,60000.0,0.0,OPEN,True
+PO-2026-1004,Summit Logistics Partners Ltd,Regional Freight & Cold-Chain Distribution Services (Synthetic),USD,15000.0,15000.0,CLOSED,True

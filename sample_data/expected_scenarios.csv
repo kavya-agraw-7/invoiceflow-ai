@@ -1,0 +1,12 @@
+filename,scenario,expected_decision_after_rules,notes
+01_valid_invoice.pdf,Valid invoice,APPROVE,Run first against fresh DB (PO-2026-1003)
+02_duplicate_invoice.pdf,Exact duplicate,REJECT,Run after 01 (same vendor and INV-2026-0042)
+03_near_duplicate_invoice.pdf,Near-duplicate,HOLD,INV 42 normalizes to INV42; held for review
+04_missing_invoice_number.pdf,Missing invoice number,HOLD,Generates MISSING_INFORMATION_REQUEST draft
+05_unknown_vendor.pdf,Unknown vendor,REJECT,Vendor absent from approved master list
+06_invalid_tax.pdf,Invalid tax calculation,REJECT,"8% on $5,000 is $400; invoice states $950"
+07_exceeds_po_balance.pdf,Exceeds PO balance,REJECT,"$32,400 exceeds PO-2026-1002 ($25,000) by >10%"
+08a_multi_po_inv1_30k.pdf,Multi-invoice PO (1/3),APPROVE,PO-2026-1001: $100k -> $70k remaining
+08b_multi_po_inv2_40k.pdf,Multi-invoice PO (2/3),APPROVE,PO-2026-1001: $70k -> $30k remaining
+08c_multi_po_inv3_50k.pdf,Multi-invoice PO (3/3),REJECT,PO-2026-1001: $50k > $30k remaining
+09_scanned_invoice.pdf,Scanned image-only PDF,HOLD,No text layer; low confidence triggers review in TEST_MODE
