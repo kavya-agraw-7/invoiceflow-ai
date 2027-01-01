@@ -56,7 +56,7 @@ AP teams deal with messy, inconsistent vendor PDFs alongside strict procurement 
 | Stage | What Happens | Key Decision Points & Guards | Output |
 | --- | --- | --- | --- |
 | **1. INGEST** | Accepts an uploaded PDF (chunked read, max 20 MB) or selected sample PDF, inspects PDF structure (`max_pdf_pages=15`), stores file safely, and records SHA-256 hash. | Rejects empty files, non-PDF headers (`%PDF` missing), oversized files, or malformed PDFs. | Stored PDF + `PENDING` invoice record. |
-| **2. EXTRACT** | Sends PDF to Gemini (`gemini-3.6-flash` with fallback chain: `gemini-3.5-flash`, `gemini-3.5-flash-lite`, `gemini-2.5-flash`) or returns deterministic fixtures when `TEST_MODE=true`. | Flags `likely_scanned` documents and avoids fabricating unreadable/smudged values (e.g., returns `null` for smudged Tax ID). | Structured JSON with confidence tags and evidence snippets. |
+| **2. EXTRACT** | Sends PDF to Gemini (`gemini-3.6-flash` with fallback: `gemini-3.5-flash-lite`) or returns deterministic fixtures when `TEST_MODE=true`. | Flags `likely_scanned` documents and avoids fabricating unreadable/smudged values (e.g., returns `null` for smudged Tax ID). | Structured JSON with confidence tags and evidence snippets. |
 | **3. VALIDATE** | Runs deterministic checks on required fields, invoice dates, tax math, line items, vendor status, and Tax ID consistency. | Holds missing required fields (`REQ_FIELDS`) and scan-scoped unreadable Tax IDs; flags bundled/total-only invoices (`UNITEMIZED_TOTAL`); handles decimal-fraction tax rates (e.g., `0.08`) within `$0.05` rounding; rejects negative totals, suspended/unknown vendors, and spoofed Tax IDs. | Per-rule `ValidationFinding` records (`severity`, `passed`, `evidence_json`, `suggested_action`). |
 | **4. MATCH** | Runs 4-tier duplicate detection (cross-currency aware) and matches the invoice to a PO (explicit or candidate-only implied reference). | Rejects exact duplicates and closed/cancelled POs; holds formatting-variant near-duplicates (e.g., `INV 2026 42` vs `INV-2026-0042`) and implied PO matches; enforces single currency per PO; checks cumulative split-PO balances against configurable tolerances (`≤2%` approve, `>2%–10%` hold, `>10%` reject). | Matched PO reference (or mismatch/duplicate findings). |
 | **5. DECIDE** | Computes final decision with plain-English reasoning, writes an immutable `ProcessingRun` snapshot, and (on `APPROVE`) commits the amount to `InvoiceLedger` / `PurchaseOrder`. | Uses optimistic locking (`version` compare-and-swap) and a unique active-run constraint so concurrent runs or HITL overrides cannot double-commit or revive cancelled POs. | `APPROVE`, `HOLD`, or `REJECT` + ledger commit (only on `APPROVE`). |
@@ -111,7 +111,7 @@ Additional backend edge cases covered by the automated `pytest` suite include Ta
 
 ## Tech Stack & Architecture
 
-* **Single-service cloud layout:** Multi-stage root `Dockerfile` builds React/Vite with `node:22-bookworm-slim` and runs FastAPI with `python:3.11-slim`, serving both `/api/*` and the compiled SPA (`frontend/dist/`) on `${PORT:-8000}`. *(Separate `Dockerfile.backend`, `Dockerfile.frontend`, `docker-compose.yml`, and `nginx.conf` files are also included for multi-container local setups.)*
+* **Single-service cloud layout:** Multi-stage root `Dockerfile` builds React/Vite with `node:22-bookworm-slim` and runs FastAPI with `python:3.11-slim`, serving both `/api/*` and the compiled SPA (`frontend/dist/`) on `${PORT:-8000}`.
 * **Backend:** Python 3.11, FastAPI `0.115.6`, Uvicorn `0.34.0`, SQLAlchemy `2.0.36`, Pydantic `2.10.4` / `pydantic-settings` `2.7.1`, `sse-starlette` `2.2.1`, `google-genai`, `pypdf` `5.1.0`, `reportlab` `4.2.5`, `pillow` `11.1.0`.
 * **Frontend:** React `19.3.0`, TypeScript `6.0.0`, Vite `8.4.6`, Tailwind CSS `4.3.5`, `lucide-react` `1.95.0`.
 * **Database:** SQLite with `PRAGMA foreign_keys=ON`, WAL journal mode, and `busy_timeout=5000`. Supports persistent volumes via `DATA_DIR` or `RAILWAY_VOLUME_MOUNT_PATH`.
@@ -150,7 +150,7 @@ Copy `.env.example` to `.env` for local runs. Never commit `.env` or real API ke
 | --- | --- | --- |
 | `GEMINI_API_KEY` | `""` | Google Gemini API key (backend-only) |
 | `GEMINI_MODEL` | `gemini-3.6-flash` | Primary multimodal extraction model |
-| `GEMINI_FALLBACK_MODELS` | `gemini-3.5-flash,gemini-3.5-flash-lite,gemini-2.5-flash` | Comma-separated fallback models |
+| `GEMINI_FALLBACK_MODELS` | `gemini-3.5-flash-lite` | Comma-separated fallback models |
 | `MAX_PDF_PAGES` | `15` | Maximum allowed PDF pages per upload |
 | `TEST_MODE` | `false` | Set `true` to use deterministic offline fixture extraction |
 | `DATA_DIR` | *(unset)* | Optional persistent volume root for SQLite and `uploads/` (auto-detects `RAILWAY_VOLUME_MOUNT_PATH`) |

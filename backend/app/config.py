@@ -22,7 +22,7 @@ class Settings(BaseSettings):
     # Google Gemini AI Extraction (backend-only)
     gemini_api_key: str = ""
     gemini_model: str = "gemini-3.6-flash"
-    gemini_fallback_models: str = "gemini-3.5-flash,gemini-3.5-flash-lite,gemini-2.5-flash"
+    gemini_fallback_models: str = "gemini-3.5-flash-lite"
     max_pdf_pages: int = 15
     test_mode: bool = False
 

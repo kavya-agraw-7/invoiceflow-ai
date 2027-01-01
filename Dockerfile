@@ -6,7 +6,7 @@ RUN if [ -f package-lock.json ]; then npm ci --no-audit --no-fund; else npm inst
 COPY frontend/ ./
 RUN npm run build
 
-# Stage 2: FastAPI serving both /api/* and frontend/dist/* on Railway's $PORT
+# Stage 2: FastAPI serving both /api/* and frontend/dist/* on Render's $PORT
 FROM python:3.11-slim AS runtime
 WORKDIR /app
 
