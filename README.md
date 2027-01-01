@@ -244,10 +244,6 @@ invoiceflow-ai/
 │   └── verify_e2e.py          # Automated E2E & live smoke verifier
 ├── tests/                     # 57 pytest unit & integration tests
 ├── Dockerfile                 # Multi-stage single-service cloud build
-├── Dockerfile.backend         # Local multi-container backend image
-├── Dockerfile.frontend        # Local multi-container frontend image
-├── docker-compose.yml         # Local multi-container orchestration
-├── nginx.conf                 # Reverse proxy config for local Compose setup
 ├── .env.example               # Template environment configuration (no secrets)
 ├── .gitattributes             # Binary PDF protection & LF line endings
 ├── .gitignore
