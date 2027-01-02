@@ -21,6 +21,11 @@ const STYLES: Record<string, string> = {
   INFO: "bg-slate-100 text-slate-700 border-slate-200",
   WARN: "bg-amber-50 text-amber-700 border-amber-200",
 
+  // Vendor statuses
+  ACTIVE: "bg-emerald-50 text-emerald-700 border-emerald-200",
+  INACTIVE: "bg-slate-100 text-slate-600 border-slate-200",
+  SUSPENDED: "bg-rose-50 text-rose-700 border-rose-200",
+
   // Purchase Order statuses
   OPEN: "bg-emerald-50 text-emerald-700 border-emerald-200",
   PARTIALLY_INVOICED: "bg-sky-50 text-sky-700 border-sky-200",

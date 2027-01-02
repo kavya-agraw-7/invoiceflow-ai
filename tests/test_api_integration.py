@@ -79,7 +79,7 @@ def test_health_and_dashboard_stats(client):
     assert body["ai_provider"] == "google-gemini"
     assert "gemini_fallback_models" in body
     assert body["database"]["vendors"] == 5
-    assert body["database"]["purchase_orders"] == 4
+    assert body["database"]["purchase_orders"] == 5
 
     stats = test_client.get("/api/dashboard/stats")
     assert stats.status_code == 200
@@ -198,5 +198,30 @@ def test_hitl_review_policy_simulator_csv_and_reset(client):
     reset_res = test_client.post("/api/admin/reset-demo")
     assert reset_res.status_code == 200
     assert reset_res.json()["vendors_created"] == 5
-    assert reset_res.json()["purchase_orders_created"] == 4
-    assert test_client.get("/api/dashboard/stats").json()["counts"]["total"] == 0 
+    assert reset_res.json()["purchase_orders_created"] == 5
+    assert test_client.get("/api/dashboard/stats").json()["counts"]["total"] == 0
+
+
+def test_audit_guards_block_delete_reprocess_and_recover_interrupted(client):
+    from app.models import DecisionType, Invoice, ProcessingRun, RunStatus
+
+    test_client, _ = client
+
+    def _sample(name):
+        return test_client.post("/api/invoices/select-sample", json={"filename": name}).json()["id"]
+
+    done_id = _sample("01_valid_invoice.pdf")
+    run = test_client.post(f"/api/invoices/{done_id}/process?sync=true").json()
+    assert run["decision"] == "APPROVE"
+    assert test_client.delete(f"/api/invoices/{done_id}").status_code == 409
+    assert test_client.post(f"/api/invoices/{done_id}/process").status_code == 409
+
+    stuck_id = _sample("02_duplicate_invoice.pdf")
+    with app_main.SessionLocal() as db:
+        db.add(ProcessingRun(invoice_id=stuck_id, status=RunStatus.RUNNING))
+        db.commit()
+
+    app_main._fail_interrupted_runs()
+
+    with app_main.SessionLocal() as db:
+        assert db.get(Invoice, stuck_id).decision == DecisionType.ERROR

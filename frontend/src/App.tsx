@@ -13,7 +13,7 @@ const NAV_ITEMS: { id: View; label: string; icon: typeof LayoutDashboard }[] = [
   { id: "dashboard", label: "Dashboard", icon: LayoutDashboard },
   { id: "upload", label: "Upload Invoice", icon: FileUp },
   { id: "processing", label: "Live Processing", icon: Activity },
-  { id: "pos", label: "Purchase Orders", icon: ReceiptText },
+  { id: "pos", label: "POs & Vendors", icon: ReceiptText },
 ];
 
 export default function App() {

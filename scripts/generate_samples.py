@@ -109,9 +109,8 @@ def draw_scanned_invoice_pdf(path: Path) -> None:
     draw.text((80, 140), "Meridian Data Analytics Corp", fill=(35, 35, 35), font=big_font)
     draw.text((80, 200), "Tax ID: (partially smudged)", fill=(85, 85, 85), font=small_font)
 
-    draw.text((80, 290), "Invoice #: INV-2026-0311", fill=(45, 45, 45), font=font)
     draw.text((80, 335), "Date: 2026-07-10", fill=(45, 45, 45), font=font)
-    draw.text((80, 380), "PO Reference: PO-2026-1003", fill=(45, 45, 45), font=font)
+    draw.text((80, 380), "PO Reference: as per quote", fill=(45, 45, 45), font=font)
     draw.text((80, 425), "Currency: USD", fill=(45, 45, 45), font=font)
 
     draw.line((80, 490, 1140, 490), fill=(90, 90, 90), width=2)
@@ -136,7 +135,7 @@ def draw_scanned_invoice_pdf(path: Path) -> None:
             max(0, min(255, b + delta)),
         )
 
-    rotated = img.rotate(-1.2, expand=False, fillcolor=(238, 236, 230))
+    rotated = img.rotate(-2.5, expand=False, fillcolor=(238, 236, 230))
     buf = BytesIO()
     rotated.convert("L").save(buf, format="JPEG", quality=62)
     buf.seek(0)
@@ -153,23 +152,24 @@ def write_csvs() -> None:
 
     with (SAMPLE_DIR / "vendors.csv").open("w", newline="", encoding="utf-8") as f:
         writer = csv.writer(f)
-        writer.writerow(["name", "tax_id", "email", "status", "payment_terms_days", "is_synthetic"])
+        writer.writerow(["name", "tax_id", "email", "status", "payment_terms_days", "is_synthetic", "aliases"])
         writer.writerows([
-            ["Apex Cloud Infrastructure Inc.", "US-94-3829104", "billing@apexcloud-synthetic.example", "ACTIVE", 30, True],
-            ["Northstar Office Supplies LLC", "US-71-8841209", "ar@northstarsupplies-synthetic.example", "ACTIVE", 30, True],
-            ["Meridian Data Analytics Corp", "US-52-1904432", "invoices@meridiandata-synthetic.example", "ACTIVE", 45, True],
-            ["Summit Logistics Partners Ltd", "US-33-6012948", "finance@summitlogistics-synthetic.example", "ACTIVE", 30, True],
-            ["Legacy Hardware Systems Inc", "US-19-4402811", "accounts@legacyhw-synthetic.example", "SUSPENDED", 30, True],
+            ["Apex Cloud Infrastructure Inc.", "US-94-3829104", "billing@apexcloud-synthetic.example", "ACTIVE", 30, True, "Apex Cloud|ACI Cloud Services"],
+            ["Northstar Office Supplies LLC", "US-71-8841209", "ar@northstarsupplies-synthetic.example", "ACTIVE", 30, True, "North Star Office Supplies"],
+            ["Meridian Data Analytics Corp", "US-52-1904432", "invoices@meridiandata-synthetic.example", "ACTIVE", 45, True, "Meridian Analytics"],
+            ["Summit Logistics Partners Ltd", "US-33-6012948", "finance@summitlogistics-synthetic.example", "ACTIVE", 30, True, ""],
+            ["Legacy Hardware Systems Inc", "US-19-4402811", "accounts@legacyhw-synthetic.example", "SUSPENDED", 30, True, ""],
         ])
 
     with (SAMPLE_DIR / "purchase_orders.csv").open("w", newline="", encoding="utf-8") as f:
         writer = csv.writer(f)
-        writer.writerow(["po_number", "vendor_name", "description", "currency", "total_amount", "invoiced_amount", "status", "is_synthetic"])
+        writer.writerow(["po_number", "vendor_name", "description", "currency", "total_amount", "invoiced_amount", "status", "is_synthetic", "tax_rate"])
         writer.writerows([
-            ["PO-2026-1001", "Apex Cloud Infrastructure Inc.", "Annual Enterprise Cloud Hosting & Managed Kubernetes Cluster (Synthetic)", "USD", 100000.00, 0.00, "OPEN", True],
-            ["PO-2026-1002", "Northstar Office Supplies LLC", "Q1 Ergonomic Workstations & Office Equipment (Synthetic)", "USD", 25000.00, 0.00, "OPEN", True],
-            ["PO-2026-1003", "Meridian Data Analytics Corp", "Enterprise BI Data Pipeline Implementation & Advisory (Synthetic)", "USD", 60000.00, 0.00, "OPEN", True],
-            ["PO-2026-1004", "Summit Logistics Partners Ltd", "Regional Freight & Cold-Chain Distribution Services (Synthetic)", "USD", 15000.00, 15000.00, "CLOSED", True],
+            ["PO-2026-1001", "Apex Cloud Infrastructure Inc.", "Annual Enterprise Cloud Hosting & Managed Kubernetes Cluster (Synthetic)", "USD", 100000.00, 0.00, "OPEN", True, ""],
+            ["PO-2026-1002", "Northstar Office Supplies LLC", "Q1 Ergonomic Workstations & Office Equipment (Synthetic)", "USD", 25000.00, 0.00, "OPEN", True, 8],
+            ["PO-2026-1003", "Meridian Data Analytics Corp", "Enterprise BI Data Pipeline Implementation & Advisory (Synthetic)", "USD", 60000.00, 0.00, "OPEN", True, 8],
+            ["PO-2026-1004", "Summit Logistics Partners Ltd", "Regional Freight & Cold-Chain Distribution Services (Synthetic)", "USD", 15000.00, 15000.00, "CLOSED", True, 8],
+            ["PO-2026-1005", "Summit Logistics Partners Ltd", "Warehouse Handling & Last-Mile Delivery (Synthetic)", "USD", 10000.00, 0.00, "OPEN", True, 0],
         ])
 
     with (SAMPLE_DIR / "expected_scenarios.csv").open("w", newline="", encoding="utf-8") as f:
@@ -178,15 +178,17 @@ def write_csvs() -> None:
         writer.writerows([
             ["01_valid_invoice.pdf", "Valid invoice", "APPROVE", "Run first against fresh DB (PO-2026-1003)"],
             ["02_duplicate_invoice.pdf", "Exact duplicate", "REJECT", "Run after 01 (same vendor and INV-2026-0042)"],
-            ["03_near_duplicate_invoice.pdf", "Near-duplicate", "HOLD", "INV 42 normalizes to INV42; held for review"],
+            ["03_near_duplicate_invoice.pdf", "Near-duplicate", "HOLD", "INV 2026 42 normalizes to INV-2026-42; held for review"],
             ["04_missing_invoice_number.pdf", "Missing invoice number", "HOLD", "Generates MISSING_INFORMATION_REQUEST draft"],
             ["05_unknown_vendor.pdf", "Unknown vendor", "REJECT", "Vendor absent from approved master list"],
-            ["06_invalid_tax.pdf", "Invalid tax calculation", "REJECT", "8% on $5,000 is $400; invoice states $950"],
+            ["06_invalid_tax.pdf", "Invalid tax calculation", "HOLD", "8% on $5,000 is $400; invoice states $950"],
             ["07_exceeds_po_balance.pdf", "Exceeds PO balance", "REJECT", "$32,400 exceeds PO-2026-1002 ($25,000) by >10%"],
             ["08a_multi_po_inv1_30k.pdf", "Multi-invoice PO (1/3)", "APPROVE", "PO-2026-1001: $100k -> $70k remaining"],
             ["08b_multi_po_inv2_40k.pdf", "Multi-invoice PO (2/3)", "APPROVE", "PO-2026-1001: $70k -> $30k remaining"],
-            ["08c_multi_po_inv3_50k.pdf", "Multi-invoice PO (3/3)", "REJECT", "PO-2026-1001: $50k > $30k remaining"],
-            ["09_scanned_invoice.pdf", "Scanned image-only PDF", "HOLD", "No text layer; low confidence triggers review in TEST_MODE"],
+            ["08c_multi_po_inv3_50k.pdf", "Multi-invoice PO (3/3)", "HOLD", "Split billing: $50k > $30k remaining"],
+            ["09_scanned_invoice.pdf", "Scanned skewed PDF, no invoice number, implied PO", "HOLD", "Nulls not guessed; PO-2026-1003 suggested; vendor email drafted"],
+            ["10_tax_rate_mismatch.pdf", "Tax rate differs from PO", "HOLD", "18% charged, PO says 8%"],
+            ["11_over_po_tolerance.pdf", "2.3% over PO", "HOLD", "Manager review band"],
         ])
 
 
@@ -354,8 +356,40 @@ def main() -> None:
     )
 
     draw_scanned_invoice_pdf(PDF_DIR / "09_scanned_invoice.pdf")
+
+    draw_invoice_pdf(
+        PDF_DIR / "10_tax_rate_mismatch.pdf",
+        vendor_name="Meridian Data Analytics Corp",
+        vendor_tax_id="US-52-1904432",
+        invoice_number="INV-2026-0402",
+        invoice_date="2026-08-05",
+        po_number="PO-2026-1003",
+        currency="USD",
+        lines=[("Data Pipeline Advisory (Synthetic)", 1, 5000.00, 5000.00)],
+        subtotal=5000.00,
+        tax_rate=18.0,
+        tax_amount=900.00,
+        total_amount=5900.00,
+        extra_note="Arithmetic is correct but the PO agreed a different tax rate.",
+    )
+
+    draw_invoice_pdf(
+        PDF_DIR / "11_over_po_tolerance.pdf",
+        vendor_name="Summit Logistics Partners Ltd",
+        vendor_tax_id="US-33-6012948",
+        invoice_number="INV-SLP-7001",
+        invoice_date="2026-08-12",
+        po_number="PO-2026-1005",
+        currency="USD",
+        lines=[("Warehouse Handling and Delivery (Synthetic)", 1, 10230.00, 10230.00)],
+        subtotal=10230.00,
+        tax_rate=0.0,
+        tax_amount=0.00,
+        total_amount=10230.00,
+        extra_note="2.3% above the PO amount.",
+    )
     write_csvs()
-    print(f"Generated 11 synthetic PDFs in {PDF_DIR} and 3 CSV files in {SAMPLE_DIR}.")
+    print(f"Generated 13 synthetic PDFs in {PDF_DIR} and 3 CSV files in {SAMPLE_DIR}.")
 
 
 if __name__ == "__main__":

@@ -24,3 +24,6 @@ Dockerfile*
 docker-compose*.yml
 .DS_Store
 Thumbs.db
+
+# Confidential case-study documents: never commit or ship
+ASA Case Study*.pdf

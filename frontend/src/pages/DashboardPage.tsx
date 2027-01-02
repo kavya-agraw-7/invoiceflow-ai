@@ -398,7 +398,7 @@ export function DashboardPage({ onOpenRun, enableDemoReset = false }: Props) {
                 </tr>
               ) : (
                 invoices.map((inv) => {
-                  const canDelete = inv.decision !== "APPROVE";
+                  const canDelete = inv.decision === "PENDING" || inv.decision === "ERROR";
                   const isConfirming = confirmDeleteId === inv.id;
                   const isDeleting = deletingId === inv.id;
 

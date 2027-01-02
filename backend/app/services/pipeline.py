@@ -3,6 +3,7 @@ from decimal import Decimal, ROUND_HALF_UP
 import hashlib
 import inspect
 from pathlib import Path
+import threading
 import time
 from typing import Callable, List, Optional
 
@@ -14,6 +15,7 @@ from app.config import settings
 from app.database import SessionLocal
 from app.models import (
     DecisionType,
+    ExtractionCache,
     FindingSeverity,
     Invoice,
     InvoiceLedger,
@@ -27,7 +29,13 @@ from app.models import (
     StageStatus,
     ValidationFinding,
 )
-from app.services.extraction import ExtractionError, GeminiInvoiceExtractor, inspect_pdf_bytes
+from app.schemas.extraction import InvoiceExtractionResult
+from app.services.extraction import (
+    EXTRACTION_SYSTEM_PROMPT,
+    ExtractionError,
+    GeminiInvoiceExtractor,
+    inspect_pdf_bytes,
+)
 from app.services.notifications import generate_notification_draft
 from app.services.rules_engine import InvoiceRulesEngine, RuleFinding
 
@@ -40,6 +48,12 @@ STAGE_ORDER: List[ProcessingStage] = [
     ProcessingStage.DECIDE,
     ProcessingStage.NOTIFY,
 ]
+
+
+# Duplicate check -> decision -> ledger commit must not interleave between runs, otherwise two
+# copies of one invoice processed together could both be approved. Single-process deployment.
+_DECISION_LOCK = threading.Lock()
+_PROMPT_HASH = hashlib.sha256(EXTRACTION_SYSTEM_PROMPT.encode()).hexdigest()[:16]
 
 
 def utc_now() -> datetime:
@@ -397,6 +411,7 @@ def execute_processing_run(
         run.status = RunStatus.RUNNING
         db.commit()
         current_stage = ProcessingStage.INGEST
+        lock_held = False
 
         try:
             # --- Stage 1: INGEST ---
@@ -434,16 +449,35 @@ def execute_processing_run(
             current_stage = ProcessingStage.EXTRACT
             _set_stage_state(db, run, ProcessingStage.EXTRACT, StageStatus.RUNNING)
 
-            extractor = (
-                extractor_factory(run.test_mode)
-                if extractor_factory
-                else GeminiInvoiceExtractor(test_mode=run.test_mode)
+            cache_key = f"{computed_hash}:{_PROMPT_HASH}"
+            use_cache = (
+                settings.extraction_cache_enabled
+                and not run.test_mode
+                and extractor_factory is None
             )
-            extract_params = inspect.signature(extractor.extract_from_pdf).parameters
-            if "pdf_info" in extract_params:
-                extraction = extractor.extract_from_pdf(pdf_path, pdf_info=pdf_info)
+            cached = db.get(ExtractionCache, cache_key) if use_cache else None
+
+            if cached is not None:
+                extraction = InvoiceExtractionResult.model_validate(cached.payload)
+                model_used = cached.model
             else:
-                extraction = extractor.extract_from_pdf(pdf_path)
+                extractor = (
+                    extractor_factory(run.test_mode)
+                    if extractor_factory
+                    else GeminiInvoiceExtractor(test_mode=run.test_mode)
+                )
+                extract_params = inspect.signature(extractor.extract_from_pdf).parameters
+                if "pdf_info" in extract_params:
+                    extraction = extractor.extract_from_pdf(pdf_path, pdf_info=pdf_info)
+                else:
+                    extraction = extractor.extract_from_pdf(pdf_path)
+                model_used = getattr(extractor, "last_model_used", None) or settings.gemini_model
+                if use_cache:
+                    db.merge(
+                        ExtractionCache(
+                            cache_key=cache_key, model=model_used, payload=extraction.model_dump()
+                        )
+                    )
 
             invoice.extracted_json = extraction.model_dump()
             invoice.extracted_invoice_number = extraction.invoice_number.value
@@ -464,7 +498,8 @@ def execute_processing_run(
                 StageStatus.COMPLETED,
                 output_json={
                     "provider": "offline_fixture" if run.test_mode else "google-gemini",
-                    "model": getattr(extractor, "last_model_used", None) or settings.gemini_model,
+                    "model": model_used,
+                    "cache_hit": cached is not None,
                     "extracted": extraction.model_dump(),
                 },
             )
@@ -472,6 +507,8 @@ def execute_processing_run(
             # --- Stage 3: VALIDATE ---
             current_stage = ProcessingStage.VALIDATE
             _set_stage_state(db, run, ProcessingStage.VALIDATE, StageStatus.RUNNING)
+            _DECISION_LOCK.acquire()
+            lock_held = True
 
             val_out = engine_rules.run_validate_stage(
                 db=db,
@@ -600,6 +637,9 @@ def execute_processing_run(
                 },
             )
 
+            _DECISION_LOCK.release()
+            lock_held = False
+
             # --- Stage 6: NOTIFY ---
             current_stage = ProcessingStage.NOTIFY
             _set_stage_state(db, run, ProcessingStage.NOTIFY, StageStatus.RUNNING)
@@ -620,6 +660,7 @@ def execute_processing_run(
             )
 
         except ExtractionError as exc:
+            db.rollback()
             msg = f"[{exc.code}] {exc.message}"
             next_action = (
                 "Retry processing once the service recovers or enable TEST_MODE=true."
@@ -639,6 +680,7 @@ def execute_processing_run(
                 invoice.suggested_next_action = next_action
             db.commit()
         except Exception as exc:
+            db.rollback()
             msg = f"[PIPELINE_ERROR] {type(exc).__name__}: {exc}"
             next_action = "Inspect backend logs and re-run after resolving the error."
             _set_stage_state(db, run, current_stage, StageStatus.FAILED, error_message=msg)
@@ -653,3 +695,6 @@ def execute_processing_run(
                 invoice.decision_reason = msg
                 invoice.suggested_next_action = next_action
             db.commit()
+        finally:
+            if lock_held:
+                _DECISION_LOCK.release()

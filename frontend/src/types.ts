@@ -209,9 +209,20 @@ export interface PurchaseOrder {
   total_amount: number;
   invoiced_amount: number;
   remaining_balance: number;
+  tax_rate: number | null;
   status: "OPEN" | "PARTIALLY_INVOICED" | "CLOSED" | "CANCELLED";
   is_synthetic: boolean;
   updated_at: string | null;
+}
+
+export interface Vendor {
+  id: number;
+  name: string;
+  tax_id: string | null;
+  aliases: string[];
+  email: string | null;
+  status: "ACTIVE" | "INACTIVE" | "SUSPENDED";
+  payment_terms_days: number;
 }
 
 export interface LedgerEntry {

@@ -90,6 +90,7 @@ class Vendor(Base):
     name: Mapped[str] = mapped_column(String(255), nullable=False, unique=True)
     normalized_name: Mapped[str] = mapped_column(String(255), nullable=False, index=True)
     tax_id: Mapped[Optional[str]] = mapped_column(String(100), nullable=True)
+    aliases: Mapped[Optional[List[str]]] = mapped_column(JSON, nullable=True)
     email: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
     status: Mapped[VendorStatus] = mapped_column(
         SAEnum(VendorStatus), nullable=False, default=VendorStatus.ACTIVE
@@ -114,6 +115,8 @@ class PurchaseOrder(Base):
     description: Mapped[str] = mapped_column(Text, nullable=False)
     currency: Mapped[str] = mapped_column(String(10), nullable=False, default="USD")
     total_amount: Mapped[Decimal] = mapped_column(Numeric(14, 2), nullable=False)
+    # Tax percentage agreed on the PO (None = not specified, check skipped)
+    tax_rate: Mapped[Optional[Decimal]] = mapped_column(Numeric(6, 4), nullable=True)
     invoiced_amount: Mapped[Decimal] = mapped_column(
         Numeric(14, 2), nullable=False, default=Decimal("0.00")
     )
@@ -310,6 +313,17 @@ class InvoiceLedger(Base):
     __table_args__ = (
         UniqueConstraint("po_id", "invoice_id", "entry_type", name="uq_ledger_po_invoice_entry"),
     )
+
+class ExtractionCache(Base):
+    """Live extraction results keyed by file + prompt hash, so repeat runs skip the LLM call."""
+
+    __tablename__ = "extraction_cache"
+
+    cache_key: Mapped[str] = mapped_column(String(140), primary_key=True)
+    model: Mapped[str] = mapped_column(String(100), nullable=False)
+    payload: Mapped[Dict[str, Any]] = mapped_column(JSON, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, nullable=False)
+
 
 class ReviewAction(Base):
     """Immutable log of human-in-the-loop review decisions on HELD invoices."""

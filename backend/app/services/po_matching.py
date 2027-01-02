@@ -72,9 +72,16 @@ def match_purchase_order(
     norm_po = normalize_po_number(extracted_po_number)
 
     if norm_po:
-        po = db.execute(
-            select(PurchaseOrder).where(PurchaseOrder.po_number == norm_po)
-        ).scalar_one_or_none()
+        # Ignore punctuation so "PO 2026 1003" still finds "PO-2026-1003"
+        key = re.sub(r"[^A-Z0-9]", "", norm_po)
+        po = next(
+            (
+                p
+                for p in db.execute(select(PurchaseOrder)).scalars().all()
+                if re.sub(r"[^A-Z0-9]", "", p.po_number.upper()) == key
+            ),
+            None,
+        )
 
         if po is None:
             return POMatchResult(

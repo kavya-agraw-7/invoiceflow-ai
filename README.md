@@ -1,5 +1,7 @@
 # InvoiceFlow AI
 
+**Scenario (assumption):** Meridian Components, a mid-size company, receives about 400 vendor invoices a month as PDFs by email, and a 2-person AP team matches each one to a PO sheet by hand. InvoiceFlow AI takes the PDF and returns **Approve / Hold / Reject** with reasons, evidence, a next step and a drafted email. Design in one line: **the LLM reads, plain code decides, everything is logged.**
+
 End-to-end Accounts Payable (AP) invoice processing automation built for the **Zamp AI Solutions Analyst Case Study (PS-1: Finance / AP — Invoice Processing)**.
 
 InvoiceFlow AI accepts real invoice PDFs (clean digital or scanned images), extracts structured fields with **Google Gemini**, runs a **deterministic Python rules engine** against vendor master data and Purchase Orders (POs), commits approved balances atomically to a PO ledger, drafts vendor follow-up emails, and streams every stage live to the UI.
@@ -9,7 +11,7 @@ InvoiceFlow AI accepts real invoice PDFs (clean digital or scanned images), extr
 * **GitHub Repository:** https://github.com/kavya-agraw-7/invoiceflow-ai
 * **Current Version:** `v1.1.0`
 
-> **Hosting note:** The live link runs on Render's Free tier (`Docker`, single service). Inactive instances spin down, so the first visit can take ~50 seconds or longer to wake up. Disk storage is ephemeral across spin-downs and redeploys; on startup, the app automatically re-seeds the baseline 5 vendors and 4 purchase orders. `ENABLE_DEMO_RESET` is set to `false` on the public instance so reviewers do not accidentally wipe another reviewer's test runs.
+> **Hosting note:** The live link runs on Render's Free tier (`Docker`, single service). Inactive instances spin down, so the first visit can take ~50 seconds or longer to wake up. Disk storage is ephemeral across spin-downs and redeploys; on startup, the app automatically re-seeds the baseline 5 vendors and 5 purchase orders. `ENABLE_DEMO_RESET` is set to `false` on the public instance so reviewers do not accidentally wipe another reviewer's test runs.
 
 ---
 
@@ -37,7 +39,7 @@ AP teams deal with messy, inconsistent vendor PDFs alongside strict procurement 
         └──────┬──────┘  Flags scanned PDFs; leaves unreadable fields as null
                ▼
         ┌─────────────┐
-        │ 3. VALIDATE │  Required fields, date sanity, tax/line-item math, vendor & Tax ID checks
+        │ 3. VALIDATE │  Required fields, date sanity, tax/line-item math, vendor/alias & Tax ID checks
         └──────┬──────┘
                ▼
         ┌─────────────┐
@@ -57,8 +59,8 @@ AP teams deal with messy, inconsistent vendor PDFs alongside strict procurement 
 | --- | --- | --- | --- |
 | **1. INGEST** | Accepts an uploaded PDF (chunked read, max 20 MB) or selected sample PDF, inspects PDF structure (`max_pdf_pages=15`), stores file safely, and records SHA-256 hash. | Rejects empty files, non-PDF headers (`%PDF` missing), oversized files, or malformed PDFs. | Stored PDF + `PENDING` invoice record. |
 | **2. EXTRACT** | Sends PDF to Gemini (`gemini-3.6-flash` with fallback: `gemini-3.5-flash-lite`) or returns deterministic fixtures when `TEST_MODE=true`. | Flags `likely_scanned` documents and avoids fabricating unreadable/smudged values (e.g., returns `null` for smudged Tax ID). | Structured JSON with confidence tags and evidence snippets. |
-| **3. VALIDATE** | Runs deterministic checks on required fields, invoice dates, tax math, line items, vendor status, and Tax ID consistency. | Holds missing required fields (`REQ_FIELDS`) and scan-scoped unreadable Tax IDs; flags bundled/total-only invoices (`UNITEMIZED_TOTAL`); handles decimal-fraction tax rates (e.g., `0.08`) within `$0.05` rounding; rejects negative totals, suspended/unknown vendors, and spoofed Tax IDs. | Per-rule `ValidationFinding` records (`severity`, `passed`, `evidence_json`, `suggested_action`). |
-| **4. MATCH** | Runs 4-tier duplicate detection (cross-currency aware) and matches the invoice to a PO (explicit or candidate-only implied reference). | Rejects exact duplicates and closed/cancelled POs; holds formatting-variant near-duplicates (e.g., `INV 2026 42` vs `INV-2026-0042`) and implied PO matches; enforces single currency per PO; checks cumulative split-PO balances against configurable tolerances (`≤2%` approve, `>2%–10%` hold, `>10%` reject). | Matched PO reference (or mismatch/duplicate findings). |
+| **3. VALIDATE** | Runs deterministic checks on required fields, invoice dates, tax math, line items, vendor status, and Tax ID consistency. | Holds missing required fields (`REQ_FIELDS`) and scan-scoped unreadable Tax IDs; flags bundled/total-only invoices (`UNITEMIZED_TOTAL`); handles decimal-fraction tax rates (e.g., `0.08`) within `$0.05` rounding; rejects negative totals, suspended/unknown vendors, and spoofed Tax IDs. Any arithmetic mismatch beyond `$0.05` is held. | Per-rule `ValidationFinding` records (`severity`, `passed`, `evidence_json`, `suggested_action`). |
+| **4. MATCH** | Runs 4-tier duplicate detection (cross-currency aware) and matches the invoice to a PO (explicit or candidate-only implied reference). | Rejects exact duplicates and closed/cancelled POs; holds formatting-variant near-duplicates (e.g., `INV 2026 42` vs `INV-2026-0042`) and implied PO matches; enforces single currency per PO; checks the charged tax rate against the PO and cumulative split-PO balances against configurable tolerances (`≤2%` over approve, `>2%–10%` hold, `>10%` reject; a split-billing overrun is held). | Matched PO reference (or mismatch/duplicate findings). |
 | **5. DECIDE** | Computes final decision with plain-English reasoning, writes an immutable `ProcessingRun` snapshot, and (on `APPROVE`) commits the amount to `InvoiceLedger` / `PurchaseOrder`. | Uses optimistic locking (`version` compare-and-swap) and a unique active-run constraint so concurrent runs or HITL overrides cannot double-commit or revive cancelled POs. | `APPROVE`, `HOLD`, or `REJECT` + ledger commit (only on `APPROVE`). |
 | **6. NOTIFY** | Drafts a contextual vendor email reflecting the decision, failed rule codes, and missing fields. | Drafts remain strictly local (no external emails are sent automatically). | Copy-ready email draft + CSV-exportable audit trail. |
 
@@ -66,7 +68,7 @@ AP teams deal with messy, inconsistent vendor PDFs alongside strict procurement 
 
 ## Deliberate Edge Cases & Synthetic Test Fixtures
 
-Eleven synthetic PDFs are included in `sample_data/pdfs/` so reviewers can test both clean and edge-case flows immediately from the **Upload Invoice** screen (browsing previews is read-only and does not create orphan database rows):
+Thirteen synthetic PDFs are included in `sample_data/pdfs/` so reviewers can test both clean and edge-case flows immediately from the **Upload Invoice** screen (browsing previews is read-only and does not create orphan database rows):
 
 | Sample PDF | Scenario Covered | Expected Behavior / Design Rationale |
 | --- | --- | --- |
@@ -75,12 +77,16 @@ Eleven synthetic PDFs are included in `sample_data/pdfs/` so reviewers can test 
 | `03_near_duplicate_invoice.pdf` | Formatting variant (`INV 2026 42` vs `INV-2026-0042`, `$10,800.00`) | **HOLD** — held for AP review instead of auto-rejecting formatting differences; reviewer can manually override while keeping the original run snapshot frozen. |
 | `04_missing_invoice_number.pdf` | Missing critical invoice identifier | Caught by required-field validation (`REQ_FIELDS`) and routed out of auto-approval. |
 | `05_unknown_vendor.pdf` | Unapproved / unknown vendor submission | Blocked against vendor master list instead of paying an unverified payee. |
-| `06_invalid_tax.pdf` | Tax calculation mismatch | Flagged by deterministic tax validation with rounding tolerance (`$0.05`). |
+| `06_invalid_tax.pdf` | Tax calculation mismatch | **HOLD** — `8%` of `$5,000` is `$400`, invoice states `$950`. |
 | `07_exceeds_po_balance.pdf` | Invoice exceeds remaining PO balance | Evaluated against configured tolerance bands (`≤2%` / `10%` demo policy). |
 | `08a_multi_po_inv1_30k.pdf` | Split-PO invoice 1 (`INV-PO1-001`, Apex Cloud, `PO-2026-1001`, `$30,000.00`) | **APPROVE** — cumulative invoiced moves to `$30,000.00` / `$100,000.00`. |
 | `08b_multi_po_inv2_40k.pdf` | Split-PO invoice 2 (`INV-PO1-002`, Apex Cloud, `PO-2026-1001`, `$40,000.00`) | **APPROVE** — cumulative invoiced moves to `$70,000.00` / `$100,000.00`. |
-| `08c_multi_po_inv3_50k.pdf` | Split-PO invoice 3 (`INV-PO1-003`, Apex Cloud, `PO-2026-1001`, `$50,000.00`) | **REJECT** — exceeds the remaining `$30,000.00` balance on `PO-2026-1001`. |
-| `09_scanned_invoice.pdf` | Scanned image PDF with smudged Tax ID (`INV-2026-0311`, Meridian, `PO-2026-1003`, `$12,960.00`) | **HOLD** — Gemini leaves `vendor_tax_id` as `null` (`MISSING`) instead of hallucinating it; scan-scoped rule holds the invoice for visual verification without committing to `PO-2026-1003`. |
+| `08c_multi_po_inv3_50k.pdf` | Split-PO invoice 3 (`INV-PO1-003`, Apex Cloud, `PO-2026-1001`, `$50,000.00`) | **HOLD** — split billing: `$50,000` against a remaining `$30,000.00` on `PO-2026-1001`. |
+| `09_scanned_invoice.pdf` | Skewed scan with **no invoice number** and an implied PO ("as per quote") | **HOLD** — missing values stay `null`, `PO-2026-1003` is suggested with a visible score, and a vendor email is drafted. |
+| `10_tax_rate_mismatch.pdf` | Tax charged at `18%`, PO agreed `8%` (the arithmetic itself is correct) | **HOLD** — `PO_TAX_RATE`. |
+| `11_over_po_tolerance.pdf` | `$10,230` against a `$10,000` PO (`2.3%` over) | **HOLD** — manager review band. |
+
+**The four headline edge cases:** split invoicing (`08a–c`), near-duplicate (`03`), scanned invoice with missing fields and implied PO (`09`), and tax/amount traps (`10`, `11`, `06`).
 
 Additional backend edge cases covered by the automated `pytest` suite include Tax ID spoofing conflicts, negative-amount rejection, cross-currency duplicate filtering, closed/cancelled PO guards, ledger drift checks, concurrent review compare-and-swap conflicts, prompt-injection/payment-diversion signals, and CSV formula-injection neutralization.
 
@@ -94,17 +100,20 @@ Additional backend edge cases covered by the automated `pytest` suite include Ta
 | `PO-2026-1002` | Northstar Office Supplies LLC | `$25,000.00` | `OPEN` |
 | `PO-2026-1003` | Meridian Data Analytics Corp | `$60,000.00` | `OPEN` |
 | `PO-2026-1004` | Summit Logistics Partners Ltd | `$15,000.00` | `CLOSED` (`$15,000.00` invoiced, `$0.00` remaining) |
+| `PO-2026-1005` | Summit Logistics Partners Ltd | `$10,000.00` | `OPEN` |
 
-*(5 synthetic vendors are seeded alongside these 4 POs on database initialization.)*
+Agreed tax rates: `1002`–`1004` are `8%`, `1005` is `0%`, `1001` has none fixed.
+
+*(5 synthetic vendors are seeded alongside these 5 POs on database initialization.)*
 
 ---
 
 ## UI Overview
 
-* **Dashboard:** Live KPI summary (Total, Approved + dollar total, Held for Review, Rejected), searchable/filterable Invoice History (delete button is automatically hidden on committed `APPROVE` rows), Recent Processing Runs (immutable snapshots), Audit Trail, CSV export, and Refresh.
-* **Upload Invoice:** Drag-and-drop PDF upload for testing any real invoice, plus read-only previews of all 11 synthetic sample PDFs.
-* **Live Processing:** Real-time Server-Sent Events (SSE) stream showing each of the 6 stages executing, live validation findings as they land, and the generated notification draft.
-* **Purchase Orders:** Cumulative invoiced amounts, progress bars, remaining balances, statuses (`OPEN`, `PARTIALLY INVOICED`, `CLOSED`), and a Details drawer showing ledger commit history and linked invoices.
+* **Dashboard:** Live KPI summary (Total, Approved + dollar total, Held for Review, Rejected), searchable/filterable Invoice History (only unprocessed or errored uploads can be deleted; decided invoices are kept for audit and duplicate detection), Recent Processing Runs (immutable snapshots), Audit Trail, CSV export, and Refresh.
+* **Upload Invoice:** Drag-and-drop PDF upload for testing any real invoice, plus read-only previews of all 13 synthetic sample PDFs.
+* **Live Processing:** Real-time Server-Sent Events (SSE) stream showing each of the 6 stages executing, live validation findings as they land, the source PDF alongside, a `Cache hit` badge when a stored extraction is reused, a retry button for failed runs, and the generated notification draft.
+* **POs & Vendors:** approved vendor master (aliases, Tax ID, status), and Cumulative invoiced amounts, progress bars, remaining balances, statuses (`OPEN`, `PARTIALLY INVOICED`, `CLOSED`), and a Details drawer showing ledger commit history and linked invoices.
 * **Audit Slide-Over Drawer:** Per-invoice decision summary, inline PDF preview, **Human-in-the-Loop (HITL) Manual Review** (`APPROVE` / `REJECT` with reviewer name, reason, and optional PO assignment or explicit non-PO exception—logged separately so the original run snapshot stays frozen), **Tolerance Policy Simulator** (dry-run sliders for `approve_max_pct` and `hold_max_pct` without mutating stored data), extracted fields with confidence badges, and copyable email draft.
 
 ---
@@ -152,6 +161,7 @@ Copy `.env.example` to `.env` for local runs. Never commit `.env` or real API ke
 | `GEMINI_MODEL` | `gemini-3.6-flash` | Primary multimodal extraction model |
 | `GEMINI_FALLBACK_MODELS` | `gemini-3.5-flash-lite` | Comma-separated fallback models |
 | `MAX_PDF_PAGES` | `15` | Maximum allowed PDF pages per upload |
+| `EXTRACTION_CACHE_ENABLED` | `true` | Reuse the extraction of a byte-identical file; rules always re-run |
 | `TEST_MODE` | `false` | Set `true` to use deterministic offline fixture extraction |
 | `DATA_DIR` | *(unset)* | Optional persistent volume root for SQLite and `uploads/` (auto-detects `RAILWAY_VOLUME_MOUNT_PATH`) |
 | `DATABASE_URL` | `sqlite:///./invoiceflow.db` | SQLAlchemy database connection string |
@@ -160,7 +170,7 @@ Copy `.env.example` to `.env` for local runs. Never commit `.env` or real API ke
 | `TOLERANCE_HOLD_PCT` | `10.0` | Upper variance % for manual hold; above rejects (demo assumption) |
 | `TAX_ROUNDING_TOLERANCE` | `0.05` | Absolute rounding tolerance for tax math |
 | `MAX_FUTURE_INVOICE_DAYS` | `7` | Max allowed days an invoice date can sit in the future |
-| `MAX_INVOICE_AGE_DAYS` | `365` | Max allowed invoice age in days |
+| `MAX_INVOICE_AGE_DAYS` | `730` | Max allowed invoice age in days |
 | `ENABLE_DEMO_RESET` | `true` | Enables `/api/admin/reset-demo` (set `false` on shared deployments) |
 | `CORS_ORIGINS` | `http://localhost:5173,http://127.0.0.1:5173` | Allowed origins for local split-server dev |
 
@@ -194,11 +204,11 @@ Open `http://localhost:5173` (Vite proxies `/api` requests to port `8000`).
 ### 3. Automated Tests & Smoke Verification
 
 ```powershell
-# Run full unit & integration suite (57 tests)
+# Run full unit & integration suite (63 tests)
 python -m pytest -v
 
 # Optional live smoke test against a running server (~2 Gemini API calls)
-python scripts/verify_e2e.py --url [https://invoiceflow-ai-ufez.onrender.com](https://invoiceflow-ai-ufez.onrender.com) --live-smoke --keep-data
+python scripts/verify_e2e.py --url https://invoiceflow-ai-ufez.onrender.com --live-smoke --keep-data
 ```
 
 ---
@@ -215,7 +225,9 @@ python scripts/verify_e2e.py --url [https://invoiceflow-ai-ufez.onrender.com](ht
 * **Tax-inclusive / embedded tax:** Separated tax lines and decimal-fraction rates (e.g., `0.08`) are validated, but tax-inclusive totals are not automatically back-calculated into pre-tax subtotal and tax.
 * **Credit memos:** Routed out for manual handling rather than automatically netted against PO balances.
 * **Demo persistence & auth:** SQLite is used without multi-user authentication/RBAC; on Render's Free tier, uploaded PDFs and runs reset after idle spin-down or redeploy.
-* **Timestamps:** Naive UTC timestamps from the backend may render in UTC rather than the viewer's local timezone.
+* **Latency:** A first-time live extraction typically takes 10–60 seconds, longer when Gemini returns 503/504 and the app falls back to another model.
+* **Single process:** The duplicate-check-and-commit step is serialised with an in-process lock; several workers would need a database-level lock.
+* **One invoice per PDF**, and a bare `$` with no ISO currency code may be held as a missing currency.
 * **API quotas:** Live extraction depends on Gemini API availability and quota; `TEST_MODE=true` provides a deterministic offline fallback for demos.
 
 **What I Would Build Next**
@@ -238,11 +250,11 @@ invoiceflow-ai/
 │   │   └── main.py            # FastAPI routes, SSE stream, SPA serving
 │   └── requirements.txt
 ├── frontend/                  # React 19 + TypeScript + Vite 8 + Tailwind 4 UI
-├── sample_data/pdfs/          # 11 synthetic invoice PDFs (happy path + edge cases)
+├── sample_data/pdfs/          # 13 synthetic invoice PDFs (happy path + edge cases)
 ├── scripts/
 │   ├── generate_samples.py    # Synthetic PDF generator
 │   └── verify_e2e.py          # Automated E2E & live smoke verifier
-├── tests/                     # 57 pytest unit & integration tests
+├── tests/                     # 63 pytest unit & integration tests
 ├── Dockerfile                 # Multi-stage single-service cloud build
 ├── .env.example               # Template environment configuration (no secrets)
 ├── .gitattributes             # Binary PDF protection & LF line endings

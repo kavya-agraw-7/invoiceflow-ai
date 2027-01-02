@@ -14,6 +14,7 @@ from app.utils.normalization import normalize_po_number, normalize_vendor_name
 SYNTHETIC_VENDORS = [
     {
         "name": "Apex Cloud Infrastructure Inc.",
+        "aliases": ["Apex Cloud", "ACI Cloud Services"],
         "tax_id": "US-94-3829104",
         "email": "billing@apexcloud-synthetic.example",
         "status": VendorStatus.ACTIVE,
@@ -21,6 +22,7 @@ SYNTHETIC_VENDORS = [
     },
     {
         "name": "Northstar Office Supplies LLC",
+        "aliases": ["North Star Office Supplies"],
         "tax_id": "US-71-8841209",
         "email": "ar@northstarsupplies-synthetic.example",
         "status": VendorStatus.ACTIVE,
@@ -28,6 +30,7 @@ SYNTHETIC_VENDORS = [
     },
     {
         "name": "Meridian Data Analytics Corp",
+        "aliases": ["Meridian Analytics"],
         "tax_id": "US-52-1904432",
         "email": "invoices@meridiandata-synthetic.example",
         "status": VendorStatus.ACTIVE,
@@ -52,6 +55,7 @@ SYNTHETIC_VENDORS = [
 SYNTHETIC_PURCHASE_ORDERS = [
     {
         "po_number": "PO-2026-1001",
+        "tax_rate": None,  # mixed-rate cloud services: not fixed on the PO
         "vendor_name": "Apex Cloud Infrastructure Inc.",
         "description": "Annual Enterprise Cloud Hosting & Managed Kubernetes Cluster (Synthetic)",
         "currency": "USD",
@@ -61,6 +65,7 @@ SYNTHETIC_PURCHASE_ORDERS = [
     },
     {
         "po_number": "PO-2026-1002",
+        "tax_rate": Decimal("8.00"),
         "vendor_name": "Northstar Office Supplies LLC",
         "description": "Q1 Ergonomic Workstations & Office Equipment (Synthetic)",
         "currency": "USD",
@@ -70,6 +75,7 @@ SYNTHETIC_PURCHASE_ORDERS = [
     },
     {
         "po_number": "PO-2026-1003",
+        "tax_rate": Decimal("8.00"),
         "vendor_name": "Meridian Data Analytics Corp",
         "description": "Enterprise BI Data Pipeline Implementation & Advisory (Synthetic)",
         "currency": "USD",
@@ -79,12 +85,23 @@ SYNTHETIC_PURCHASE_ORDERS = [
     },
     {
         "po_number": "PO-2026-1004",
+        "tax_rate": Decimal("8.00"),
         "vendor_name": "Summit Logistics Partners Ltd",
         "description": "Regional Freight & Cold-Chain Distribution Services (Synthetic)",
         "currency": "USD",
         "total_amount": Decimal("15000.00"),
         "invoiced_amount": Decimal("15000.00"),
         "status": POStatus.CLOSED,
+    },
+    {
+        "po_number": "PO-2026-1005",
+        "tax_rate": Decimal("0.00"),
+        "vendor_name": "Summit Logistics Partners Ltd",
+        "description": "Warehouse Handling & Last-Mile Delivery (Synthetic)",
+        "currency": "USD",
+        "total_amount": Decimal("10000.00"),
+        "invoiced_amount": Decimal("0.00"),
+        "status": POStatus.OPEN,
     },
 ]
 
@@ -98,6 +115,14 @@ def _apply_sqlite_migrations() -> None:
             row[1]
             for row in conn.execute(text("PRAGMA table_info(processing_runs)")).fetchall()
         }
+        for table, column, ddl in (
+            ("vendors", "aliases", "JSON"),
+            ("purchase_orders", "tax_rate", "NUMERIC(6, 4)"),
+        ):
+            existing_cols = {row[1] for row in conn.execute(text(f"PRAGMA table_info({table})"))}
+            if column not in existing_cols:
+                conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {column} {ddl}"))
+
         added_snapshot = False
         if "decision" not in cols:
             conn.execute(
@@ -168,6 +193,8 @@ def seed_synthetic_data(db: Session) -> dict:
             select(Vendor).where(Vendor.name == v_data["name"])
         ).scalar_one_or_none()
         if existing:
+            if existing.aliases is None:
+                existing.aliases = v_data.get("aliases")
             vendor_map[existing.name] = existing
             continue
 
@@ -175,6 +202,7 @@ def seed_synthetic_data(db: Session) -> dict:
             name=v_data["name"],
             normalized_name=normalize_vendor_name(v_data["name"]) or v_data["name"].lower(),
             tax_id=v_data["tax_id"],
+            aliases=v_data.get("aliases"),
             email=v_data["email"],
             status=v_data["status"],
             payment_terms_days=v_data["payment_terms_days"],
@@ -191,6 +219,8 @@ def seed_synthetic_data(db: Session) -> dict:
             select(PurchaseOrder).where(PurchaseOrder.po_number == norm_po)
         ).scalar_one_or_none()
         if existing_po:
+            if existing_po.tax_rate is None:
+                existing_po.tax_rate = po_data.get("tax_rate")
             continue
 
         vendor = vendor_map[po_data["vendor_name"]]
@@ -200,6 +230,7 @@ def seed_synthetic_data(db: Session) -> dict:
             description=po_data["description"],
             currency=po_data["currency"],
             total_amount=po_data["total_amount"],
+            tax_rate=po_data.get("tax_rate"),
             invoiced_amount=po_data["invoiced_amount"],
             status=po_data["status"],
             version=1,

@@ -447,6 +447,16 @@ class InvoiceRulesEngine:
             select(Vendor).where(Vendor.normalized_name == norm_vendor)
         ).scalar_one_or_none()
 
+        matched_alias: Optional[str] = None
+        if matched is None:
+            for candidate in db.execute(select(Vendor)).scalars().all():
+                for alias in candidate.aliases or []:
+                    if normalize_vendor_name(alias) == norm_vendor:
+                        matched, matched_alias = candidate, alias
+                        break
+                if matched is not None:
+                    break
+
         norm_extracted_tax = normalize_tax_id(vendor_tax_id)
         if matched is None and norm_extracted_tax:
             all_vendors = db.execute(select(Vendor)).scalars().all()
@@ -573,7 +583,8 @@ class InvoiceRulesEngine:
                     rule_name="Approved Vendor Verification",
                     severity=FindingSeverity.INFO,
                     passed=True,
-                    message=f"Vendor '{matched.name}' verified as ACTIVE.",
+                    message=f"Vendor '{matched.name}' verified as ACTIVE"
+                    + (f" (matched on alias '{matched_alias}')." if matched_alias else "."),
                     evidence_json={
                         "vendor_id": matched.id,
                         "vendor_name": matched.name,
@@ -685,13 +696,13 @@ class InvoiceRulesEngine:
                     )
                 )
             else:
-                sev, pct = self._classify_variance(diff, subtotal)
+                sev, pct = FindingSeverity.HOLD, self._pct(diff, subtotal)
                 results.append(
                     RuleFinding(
                         rule_code="LINE_ITEMS_SUM",
                         rule_name="Line Items Sum Check",
                         severity=sev,
-                        passed=(sev in (FindingSeverity.INFO, FindingSeverity.WARN)),
+                        passed=False,
                         message=(
                             f"Line items sum ({sum_lines}) differs from subtotal "
                             f"({subtotal}) by {diff} ({pct:.2f}%)."
@@ -752,13 +763,13 @@ class InvoiceRulesEngine:
                     )
                 )
             else:
-                sev, pct = self._classify_variance(tax_diff, expected_tax)
+                sev, pct = FindingSeverity.HOLD, self._pct(tax_diff, expected_tax)
                 results.append(
                     RuleFinding(
                         rule_code="TAX_CALCULATION",
                         rule_name="Tax Rate Calculation Check",
                         severity=sev,
-                        passed=(sev in (FindingSeverity.INFO, FindingSeverity.WARN)),
+                        passed=False,
                         message=(
                             f"Tax mismatch: expected {expected_tax} ({tax_rate}% of {subtotal}), "
                             f"invoice states {tax_amount} (diff {tax_diff}, {pct:.2f}%)."
@@ -810,13 +821,13 @@ class InvoiceRulesEngine:
                     )
                 )
             else:
-                sev, pct = self._classify_variance(total_diff, expected_total)
+                sev, pct = FindingSeverity.HOLD, self._pct(total_diff, expected_total)
                 results.append(
                     RuleFinding(
                         rule_code="TOTAL_RECONCILIATION",
                         rule_name="Invoice Total Reconciliation",
                         severity=sev,
-                        passed=(sev in (FindingSeverity.INFO, FindingSeverity.WARN)),
+                        passed=False,
                         message=(
                             f"Total mismatch: {subtotal} + {tax_amount} = {expected_total}, "
                             f"but stated Total is {total_amount} (diff {total_diff}, {pct:.2f}%)."
@@ -832,6 +843,27 @@ class InvoiceRulesEngine:
                         suggested_action="Verify invoice arithmetic or unlisted surcharges/discounts.",
                     )
                 )
+
+        if subtotal is None and line_totals and total_amount is not None:
+            sum_lines = sum(line_totals, Decimal("0.00"))
+            with_tax = sum_lines + (tax_amount or Decimal("0.00"))
+            # Lines may be tax-exclusive (lines + tax) or tax-inclusive (lines only)
+            ok = min(abs(total_amount - with_tax), abs(total_amount - sum_lines)) <= self.tax_rounding
+            results.append(
+                RuleFinding(
+                    rule_code="LINE_ITEMS_TOTAL",
+                    rule_name="Line Items vs Total Check",
+                    severity=FindingSeverity.INFO if ok else FindingSeverity.HOLD,
+                    passed=ok,
+                    message=(
+                        f"Line items ({sum_lines}) reconcile to total ({total_amount})."
+                        if ok
+                        else f"Line items ({sum_lines}) plus tax do not equal total ({total_amount})."
+                    ),
+                    evidence_json={"line_items_sum": float(sum_lines), "total_amount": float(total_amount)},
+                    suggested_action=None if ok else "Verify line items, fees or discounts on the PDF.",
+                )
+            )
 
         # Flag total-only invoices with no itemization to reconcile
         if (
@@ -857,33 +889,22 @@ class InvoiceRulesEngine:
 
         return results
 
-    def _classify_variance(self, diff: Decimal, baseline: Decimal) -> tuple[FindingSeverity, Decimal]:
+    @staticmethod
+    def _pct(diff: Decimal, baseline: Decimal) -> Decimal:
         if baseline <= Decimal("0.00"):
-            return FindingSeverity.REJECT, Decimal("100.00")
-        pct = (diff / baseline) * Decimal("100")
-        if pct <= self.approve_pct:
-            return FindingSeverity.WARN, pct
-        if pct <= self.hold_pct:
-            return FindingSeverity.HOLD, pct
-        return FindingSeverity.REJECT, pct
+            return Decimal("100.00")
+        return (diff / baseline) * Decimal("100")
 
     def re_evaluate_variance_finding(
         self, rule_code: str, evidence: Optional[Dict[str, Any]]
     ) -> Optional[FindingSeverity]:
-        """Re-bucket stored variance_pct / overage_pct findings under simulated tolerances."""
-        if not evidence:
+        """Re-bucket the PO balance overage under simulated tolerances (the only tiered rule)."""
+        if rule_code != "PO_BALANCE" or not evidence or evidence.get("overage_pct") is None:
             return None
-        pct_raw = (
-            evidence.get("overage_pct")
-            if rule_code == "PO_BALANCE"
-            else evidence.get("variance_pct")
-        )
-        if pct_raw is None:
-            return None
-        pct = Decimal(str(pct_raw))
+        pct = Decimal(str(evidence["overage_pct"]))
         if pct <= self.approve_pct:
             return FindingSeverity.WARN
-        if pct <= self.hold_pct:
+        if pct <= self.hold_pct or evidence.get("split_billing"):
             return FindingSeverity.HOLD
         return FindingSeverity.REJECT
 
@@ -948,6 +969,10 @@ class InvoiceRulesEngine:
                         suggested_action="Verify FX conversion policy and approve manually.",
                     )
                 )
+
+            tax_finding = self._check_po_tax_rate(matched_po, extraction)
+            if tax_finding is not None:
+                findings.append(tax_finding)
 
             existing_commit = get_existing_commit_amount(db, matched_po.id, invoice_id)
 
@@ -1030,6 +1055,38 @@ class InvoiceRulesEngine:
             candidates=po_match.candidates,
         )
 
+    def _check_po_tax_rate(
+        self, po: PurchaseOrder, extraction: InvoiceExtractionResult
+    ) -> Optional[RuleFinding]:
+        """Compare the rate the vendor charged with the rate agreed on the PO."""
+        if po.tax_rate is None:
+            return None
+        subtotal = to_decimal(extraction.subtotal.value)
+        tax_amount = to_decimal(extraction.tax_amount.value)
+        if subtotal is not None and subtotal > 0 and tax_amount is not None:
+            # Derived from amounts, so it also works when no percentage is printed
+            charged = (tax_amount / subtotal * Decimal("100")).quantize(Decimal("0.01"))
+        else:
+            charged = to_decimal(extraction.tax_rate.value)
+        if charged is None:
+            return None
+
+        expected = Decimal(str(po.tax_rate)).quantize(Decimal("0.01"))
+        ok = abs(charged - expected) <= Decimal("0.10")
+        return RuleFinding(
+            rule_code="PO_TAX_RATE",
+            rule_name="PO Tax Rate Check",
+            severity=FindingSeverity.INFO if ok else FindingSeverity.HOLD,
+            passed=ok,
+            message=(
+                f"Tax rate charged ({charged}%) matches PO '{po.po_number}' ({expected}%)."
+                if ok
+                else f"Tax charged at {charged}% but PO '{po.po_number}' specifies {expected}%."
+            ),
+            evidence_json={"charged_rate_pct": float(charged), "po_rate_pct": float(expected)},
+            suggested_action=None if ok else "Request a corrected tax invoice or confirm the rate with procurement.",
+        )
+
     def evaluate_po_balance(
         self,
         po: PurchaseOrder,
@@ -1085,6 +1142,8 @@ class InvoiceRulesEngine:
 
         overage_pct = (overage / available_balance) * Decimal("100")
         evidence["overage_pct"] = round(float(overage_pct), 2)
+        split_billing = effective_invoiced > Decimal("0.00") and invoice_total <= po.total_amount
+        evidence["split_billing"] = split_billing
 
         if overage_pct <= self.approve_pct:
             return RuleFinding(
@@ -1112,6 +1171,20 @@ class InvoiceRulesEngine:
                 ),
                 evidence_json=evidence,
                 suggested_action="Hold for AP manager and procurement sign-off.",
+            )
+
+        if split_billing:
+            return RuleFinding(
+                rule_code="PO_BALANCE",
+                rule_name="Remaining PO Balance Check",
+                severity=FindingSeverity.HOLD,
+                passed=False,
+                message=(
+                    f"Split billing: {effective_invoiced} already invoiced on PO '{po.po_number}', so "
+                    f"this invoice ({invoice_total}) exceeds the remaining {available_balance} by {overage}."
+                ),
+                evidence_json=evidence,
+                suggested_action="Hold: ask procurement to raise the PO or the vendor to bill only the remainder.",
             )
 
         return RuleFinding(

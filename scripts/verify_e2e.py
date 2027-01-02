@@ -388,11 +388,11 @@ def verify_full_offline(base_url: str, runner: CheckRunner, keep_data: bool) -> 
         ("03_near_duplicate_invoice.pdf", "HOLD", "DUPLICATE_NEAR"),
         ("04_missing_invoice_number.pdf", "HOLD", "REQ_FIELDS"),
         ("05_unknown_vendor.pdf", "REJECT", "VENDOR_APPROVED"),
-        ("06_invalid_tax.pdf", "REJECT", "TAX_CALCULATION"),
+        ("06_invalid_tax.pdf", "HOLD", "TAX_CALCULATION"),
         ("07_exceeds_po_balance.pdf", "REJECT", "PO_BALANCE"),
         ("08a_multi_po_inv1_30k.pdf", "APPROVE", None),
         ("08b_multi_po_inv2_40k.pdf", "APPROVE", None),
-        ("08c_multi_po_inv3_50k.pdf", "REJECT", "PO_BALANCE"),
+        ("08c_multi_po_inv3_50k.pdf", "HOLD", "PO_BALANCE"),
         ("09_scanned_invoice.pdf", "HOLD", "EXTRACTION_CONFIDENCE"),
     ]
     results: Dict[str, Dict[str, Any]] = {"01_valid_invoice.pdf": r1}
@@ -422,8 +422,8 @@ def verify_full_offline(base_url: str, runner: CheckRunner, keep_data: bool) -> 
     _, stats_pre = request_json(base_url, "GET", "/api/dashboard/stats")
     c = stats_pre["counts"]
     runner.check(
-        "Dashboard KPIs match 11 samples (3 approved, 3 held, 5 rejected)",
-        c["total"] == 11 and c["approved"] == 3 and c["held"] == 3 and c["rejected"] == 5 and c["pending"] == 0,
+        "Dashboard KPIs match 11 samples (3 approved, 5 held, 3 rejected)",
+        c["total"] == 11 and c["approved"] == 3 and c["held"] == 5 and c["rejected"] == 3 and c["pending"] == 0,
         str(c),
     )
 
@@ -438,7 +438,7 @@ def verify_full_offline(base_url: str, runner: CheckRunner, keep_data: bool) -> 
         f"invoiced={po3['invoiced_amount']} remaining={po3['remaining_balance']}",
     )
     runner.check(
-        "PO-2026-1001 cumulative balance (30k+40k approved, 50k rejected)",
+        "PO-2026-1001 cumulative balance (30k+40k approved, 50k held)",
         po1["invoiced_amount"] == 70000.0 and po1["remaining_balance"] == 30000.0,
         f"invoiced={po1['invoiced_amount']} remaining={po1['remaining_balance']}",
     )

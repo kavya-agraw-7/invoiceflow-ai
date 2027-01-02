@@ -27,3 +27,6 @@ backend_backup/
 .DS_Store
 Thumbs.db
 .vscode/
+
+# Confidential case-study documents: never commit or ship
+ASA Case Study*.pdf

@@ -494,7 +494,9 @@ export function InvoiceDetailDrawer({
                               className="w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs focus:border-slate-900 focus:outline-none"
                             >
                               <option value="">Select an active PO...</option>
-                              {availablePOs.map((po) => (
+                              {availablePOs
+                                .filter((po) => !detail.vendor_id || po.vendor_id === detail.vendor_id)
+                                .map((po) => (
                                 <option key={po.id} value={po.id}>
                                   {po.po_number} — {po.vendor_name} ({po.status} · Rem{" "}
                                   {formatMoney(po.remaining_balance, po.currency)})

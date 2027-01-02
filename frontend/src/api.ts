@@ -12,6 +12,7 @@ import type {
   RunDetail,
   SampleInvoice,
   SimulatePolicyResponse,
+  Vendor,
 } from "./types.ts";
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
@@ -101,6 +102,8 @@ export const api = {
 
   getRunDetail: (runId: number) => request<RunDetail>(`/api/runs/${runId}`),
 
+  listVendors: () => request<{ vendors: Vendor[] }>("/api/vendors"),
+
   listPurchaseOrders: () =>
     request<{ purchase_orders: PurchaseOrder[] }>("/api/purchase-orders"),
 
@@ -150,5 +153,7 @@ export function formatMoney(amount: number | null | undefined, currency = "USD")
 
 export function formatTime(iso: string | null | undefined): string {
   if (!iso) return "—";
-  return new Date(iso).toLocaleString();
+  // The backend stores UTC without an offset; mark it so the browser converts to local time.
+  const utc = /(Z|[+-]\d{2}:?\d{2})$/.test(iso) ? iso : `${iso}Z`;
+  return new Date(utc).toLocaleString();
 }

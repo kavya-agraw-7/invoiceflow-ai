@@ -436,7 +436,7 @@ def test_line_math_decimal_tax_currency_date_and_security_signals(isolated_env):
     stale_inv, _, stale_failed = _run_invoice(
         factory,
         stale_id,
-        _make_extraction(invoice_number="INV-ST1", invoice_date=_days_ago(400)),
+        _make_extraction(invoice_number="INV-ST1", invoice_date=_days_ago(800)),
     )
     assert stale_inv.decision == DecisionType.HOLD
     assert "DATE_ANOMALY" in stale_failed
@@ -499,7 +499,7 @@ def test_cumulative_po_balance_30k_40k_50k_vs_100k(isolated_env):
         id3,
         _make_extraction(invoice_number="INV-C3", invoice_date=_days_ago(15), subtotal=50000.0, tax_amount=0.0, tax_rate=0.0, total_amount=50000.0),
     )
-    assert inv3.decision == DecisionType.REJECT
+    assert inv3.decision == DecisionType.HOLD  # split billing goes to a human
 
     with factory() as db:
         po = db.execute(select(PurchaseOrder).where(PurchaseOrder.po_number == "PO-2026-1001")).scalar_one()
@@ -524,7 +524,7 @@ def test_tax_calculation_and_tolerance_bands(isolated_env):
         rej_id,
         _make_extraction(invoice_number="INV-T2", invoice_date=_days_ago(10), subtotal=10000.0, tax_rate=8.0, tax_amount=1200.0, total_amount=11200.0),
     )
-    assert rej_inv.decision == DecisionType.REJECT
+    assert rej_inv.decision == DecisionType.HOLD  # wrong arithmetic: hold, never pay
 
 
 def test_reprocessing_same_invoice_is_idempotent(isolated_env):
@@ -607,3 +607,54 @@ def test_api_failure_marks_extract_stage_failed_and_preserves_prior_commit(isola
     )
     assert rerun.status == RunStatus.FAILED
     assert after.decision == DecisionType.APPROVE
+
+
+def test_small_arithmetic_error_is_never_auto_approved(isolated_env):
+    factory, tmp_path = isolated_env
+    inv_id = _create_invoice_file(factory, tmp_path, "small_err.pdf", "se1")
+    inv, _, failed = _run_invoice(
+        factory, inv_id, _make_extraction(invoice_number="INV-SE1", total_amount=10950.0)
+    )
+    assert inv.decision == DecisionType.HOLD
+    assert "TOTAL_RECONCILIATION" in failed
+
+
+def test_tax_rate_differing_from_po_is_held(isolated_env):
+    factory, tmp_path = isolated_env
+    inv_id = _create_invoice_file(factory, tmp_path, "rate.pdf", "rt1")
+    inv, _, failed = _run_invoice(
+        factory,
+        inv_id,
+        _make_extraction(
+            invoice_number="INV-RT1",
+            vendor_name="Meridian Data Analytics Corp",
+            vendor_tax_id="US-52-1904432",
+            po_number="PO 2026 1003",
+            subtotal=5000.0,
+            tax_rate=18.0,
+            tax_amount=900.0,
+            total_amount=5900.0,
+        ),
+    )
+    assert inv.decision == DecisionType.HOLD
+    assert failed == {"PO_TAX_RATE"}
+
+
+def test_vendor_alias_is_recognised(isolated_env):
+    factory, tmp_path = isolated_env
+    inv_id = _create_invoice_file(factory, tmp_path, "alias.pdf", "al1")
+    inv, _, failed = _run_invoice(
+        factory, inv_id, _make_extraction(invoice_number="INV-AL1", vendor_name="ACI Cloud Services")
+    )
+    assert inv.decision == DecisionType.APPROVE
+    assert failed == set()
+
+
+def test_two_copies_processed_together_are_not_both_approved(isolated_env):
+    factory, tmp_path = isolated_env
+    ids = [_create_invoice_file(factory, tmp_path, f"twin{i}.pdf", f"tw{i}") for i in range(2)]
+    ext = _make_extraction(invoice_number="INV-TWIN")
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = list(pool.map(lambda i: _run_invoice(factory, i, ext), ids))
+
+    assert sorted(r[0].decision.value for r in results) == ["APPROVE", "REJECT"]

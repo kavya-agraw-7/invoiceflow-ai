@@ -96,6 +96,23 @@ export function LiveProcessingPage({ activeRunId, onSelectRun }: Props) {
   const [copiedDraft, setCopiedDraft] = useState(false);
   const [reconnectNonce, setReconnectNonce] = useState(0);
 
+  const [retrying, setRetrying] = useState(false);
+
+  async function handleRetry(invoiceId: number) {
+    setRetrying(true);
+    setError(null);
+    try {
+      const run = await api.startProcessing(invoiceId);
+      setSelectedRunId(run.run_id);
+      onSelectRun(run.run_id);
+      void refreshRuns();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Retry failed.");
+    } finally {
+      setRetrying(false);
+    }
+  }
+
   // Sync external navigation into local selection
   useEffect(() => {
     if (activeRunId !== null) {
@@ -427,6 +444,14 @@ export function LiveProcessingPage({ activeRunId, onSelectRun }: Props) {
             </span>
           )}
           <span>{extracted.line_items?.length ?? 0} line item(s)</span>
+          {outputJson.cache_hit === true && (
+            <span
+              className="rounded-full border border-indigo-200 bg-indigo-50 px-2 py-0.5 font-semibold text-indigo-700"
+              title="This exact file was read before, so the stored extraction was reused. Rules still ran fresh."
+            >
+              Cache hit
+            </span>
+          )}
         </div>
 
         <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
@@ -533,10 +558,22 @@ export function LiveProcessingPage({ activeRunId, onSelectRun }: Props) {
                 {runDetail.error_message}
               </div>
             )}
+            {runDetail.status === "FAILED" && (
+              <button
+                type="button"
+                disabled={retrying}
+                onClick={() => void handleRetry(runDetail.invoice_id)}
+                className="mt-3 inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-800 disabled:bg-slate-300"
+              >
+                <RefreshCw className="h-3.5 w-3.5" />
+                {retrying ? "Retrying..." : "Retry this invoice"}
+              </button>
+            )}
           </section>
 
-          {/* 6-Stage Timeline */}
-          <div className="space-y-3">
+          {/* 6-Stage Timeline beside the source document */}
+          <div className="grid items-start gap-4 lg:grid-cols-5">
+          <div className="space-y-3 lg:col-span-3">
             {STAGE_META.map(({ stage, label }) => {
               const ev = eventByStage.get(stage);
               const rawStatus: StageStatus = ev?.status ?? "PENDING";
@@ -670,6 +707,19 @@ export function LiveProcessingPage({ activeRunId, onSelectRun }: Props) {
                 </section>
               );
             })}
+          </div>
+
+          <aside className="overflow-hidden rounded-xl border border-slate-200 bg-white lg:sticky lg:top-4 lg:col-span-2">
+            <div className="truncate border-b border-slate-200 px-4 py-2.5 text-sm font-semibold text-slate-900">
+              Source PDF · {runDetail.original_filename}
+            </div>
+            <iframe
+              key={runDetail.invoice_id}
+              src={api.invoicePdfUrl(runDetail.invoice_id)}
+              title="Invoice being processed"
+              className="h-[640px] w-full bg-slate-100"
+            />
+          </aside>
           </div>
         </>
       )}

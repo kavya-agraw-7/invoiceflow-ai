@@ -35,6 +35,11 @@ RULES:
 5. For currency, return the 3-letter ISO code (e.g., USD, EUR, INR) if clearly stated.
 6. For tax_rate, return the percentage number (e.g., 8.0 for 8%, NOT 0.08) if stated.
 7. Provide a short verbatim evidence snippet from the PDF for every extracted field.
+8. purchase_order_number must be an actual PO identifier. Phrases such as "as per quote",
+   "verbal order" or a person's name are not PO numbers: return null and mention the phrase
+   in extraction_notes.
+9. vendor_name is the company issuing the invoice, never the customer being billed.
+10. Copy amounts exactly as printed. Never calculate or correct a subtotal, tax or total.
 """.strip()
 
 _PLACEHOLDER_KEYS = {"", "your_gemini_api_key_here", "your_api_key_here"}
@@ -379,7 +384,16 @@ class GeminiInvoiceExtractor:
             return make("INV-PO1-003", "2026-06-01", "Apex Cloud Infrastructure Inc.", "US-94-3829104", "PO-2026-1001", 50000.0, 0.0, 0.0, 50000.0, "Cloud Hosting Milestone 3 (Synthetic)", "Multi-invoice draw 3 of 3.")
         if "near_dup" in lower:
             return make("INV 42", "2026-03-15", "Apex Cloud Infrastructure Inc", "US-94-3829104", "PO-2026-1001", 25000.0, 8.0, 2000.0, 27000.0, "Managed Cloud Infrastructure Q1 (Synthetic)", "Legacy test fixture variant.")
+        if "tax_rate_mismatch" in lower:
+            return make("INV-2026-0402", "2026-08-05", "Meridian Data Analytics Corp", "US-52-1904432", "PO-2026-1003", 5000.0, 18.0, 900.0, 5900.0, "Data Pipeline Advisory (Synthetic)", "Tax charged at 18% against an 8% PO.")
+        if "over_po_tolerance" in lower:
+            return make("INV-SLP-7001", "2026-08-12", "Summit Logistics Partners Ltd", "US-33-6012948", "PO-2026-1005", 10230.0, 0.0, 0.0, 10230.0, "Warehouse Handling and Delivery (Synthetic)", "2.3% above PO balance.")
         if "scanned" in lower:
-            return make("INV-2026-0311", "2026-07-10", "Meridian Data Analytics Corp", None, "PO-2026-1003", 12000.0, 8.0, 960.0, 12960.0, "Data Pipeline Setup (Synthetic Scan)", "Image-only scan with low confidence fields.", low_conf=True)
+            return make(None, "2026-07-10", "Meridian Data Analytics Corp", None, None, 12000.0, 8.0, 960.0, 12960.0, "Data Pipeline Setup (Synthetic Scan)", "Image-only scan with low confidence fields.", low_conf=True)
 
-        return make("INV-2026-0042", "2026-03-15", "Apex Cloud Infrastructure Inc.", "US-94-3829104", "PO-2026-1001", 25000.0, 8.0, 2000.0, 27000.0, "Managed Cloud Infrastructure Q1 (Synthetic)", "Default offline fixture.")
+        # Never invent data for an unknown document: that would be a hardcoded outcome.
+        raise ExtractionError(
+            "NO_TEST_FIXTURE",
+            f"TEST_MODE only supports the bundled sample invoices, not '{filename}'. "
+            "Set TEST_MODE=false and add GEMINI_API_KEY to read new PDFs.",
+        )

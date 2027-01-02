@@ -309,19 +309,19 @@ def test_closed_po_self_reprocess_stays_approved(env):
     inv_id = _stage_invoice(factory, tmp_path, "full_po.pdf", "fp1")
     full_ext = _ext(
         invoice_number="INV-FULL-PO",
-        vendor_name="Northstar Office Supplies LLC",
-        vendor_tax_id="US-71-8841209",
-        po_number="PO-2026-1002",
-        subtotal=25000.0,
+        vendor_name="Summit Logistics Partners Ltd",
+        vendor_tax_id="US-33-6012948",
+        po_number="PO-2026-1005",
+        subtotal=10000.0,
         tax_amount=0.0,
         tax_rate=0.0,
-        total_amount=25000.0,
+        total_amount=10000.0,
     )
     inv_first, _, _ = _run_stub(factory, inv_id, full_ext)
     assert inv_first.decision == DecisionType.APPROVE
 
     with factory() as db:
-        po = db.execute(select(PurchaseOrder).where(PurchaseOrder.po_number == "PO-2026-1002")).scalar_one()
+        po = db.execute(select(PurchaseOrder).where(PurchaseOrder.po_number == "PO-2026-1005")).scalar_one()
         assert po.status == POStatus.CLOSED
 
     inv_second, _, findings_second = _run_stub(factory, inv_id, full_ext)

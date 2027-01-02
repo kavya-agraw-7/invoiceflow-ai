@@ -88,10 +88,31 @@ def _unlink_if_managed(filepath: Optional[str]) -> None:
         pass
 
 
+def _fail_interrupted_runs() -> None:
+    """A restart kills worker threads; close their runs so they can be retried."""
+    msg = "[INTERRUPTED] Server restarted while this run was in progress. Retry the invoice."
+    with SessionLocal() as db:
+        stale = db.execute(
+            select(ProcessingRun).where(
+                ProcessingRun.status.in_([RunStatus.PENDING, RunStatus.RUNNING])
+            )
+        ).scalars().all()
+        for run in stale:
+            run.status = RunStatus.FAILED
+            run.decision = DecisionType.ERROR
+            run.decision_reason = run.error_message = msg
+            run.completed_at = utc_now()
+            if run.invoice and run.invoice.decision == DecisionType.PENDING:
+                run.invoice.decision = DecisionType.ERROR
+                run.invoice.decision_reason = msg
+        db.commit()
+
+
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     settings.upload_dir.mkdir(parents=True, exist_ok=True)
     init_db()
+    _fail_interrupted_runs()
     yield
 
 
@@ -115,6 +136,7 @@ def _serialize_po(po: PurchaseOrder) -> Dict[str, Any]:
         "description": po.description,
         "currency": po.currency,
         "total_amount": float(po.total_amount),
+        "tax_rate": float(po.tax_rate) if po.tax_rate is not None else None,
         "invoiced_amount": float(po.invoiced_amount),
         "remaining_balance": float(po.remaining_balance),
         "status": po.status.value,
@@ -499,6 +521,15 @@ def delete_invoice(invoice_id: int, db: Session = Depends(get_db)) -> dict:
             detail=f"Cannot delete invoice #{invoice_id} because it has committed PO ledger entries.",
         )
 
+    if inv.decision not in (DecisionType.PENDING, DecisionType.ERROR):
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                f"Invoice #{invoice_id} has a recorded {inv.decision.value} decision and is kept "
+                "for audit and duplicate detection."
+            ),
+        )
+
     filepath = inv.stored_filepath
     run_ids = db.execute(
         select(ProcessingRun.id).where(ProcessingRun.invoice_id == invoice_id)
@@ -603,6 +634,12 @@ def review_held_invoice(
                         raise HTTPException(
                             status_code=409,
                             detail=f"Cannot approve against CANCELLED purchase order '{po.po_number}'.",
+                        )
+
+                    if inv.vendor_id is not None and po.vendor_id != inv.vendor_id:
+                        raise HTTPException(
+                            status_code=409,
+                            detail=f"PO '{po.po_number}' belongs to a different vendor than this invoice.",
                         )
 
                     other_commit = db.execute(
@@ -886,6 +923,16 @@ def start_invoice_processing(
     if inv is None:
         raise HTTPException(status_code=404, detail="Invoice not found.")
 
+    finalised = (
+        inv.decision == DecisionType.APPROVE
+        or db.execute(select(ReviewAction.id).where(ReviewAction.invoice_id == inv.id)).first()
+    )
+    if finalised:
+        raise HTTPException(
+            status_code=409,
+            detail=f"Invoice #{inv.id} is already approved or manually reviewed and cannot be re-processed.",
+        )
+
     active_run = db.execute(
         select(ProcessingRun.id).where(
             ProcessingRun.invoice_id == inv.id,
@@ -1092,6 +1139,7 @@ def list_vendors(db: Session = Depends(get_db)) -> dict:
                 "id": v.id,
                 "name": v.name,
                 "tax_id": v.tax_id,
+                "aliases": v.aliases or [],
                 "email": v.email,
                 "status": v.status.value,
                 "payment_terms_days": v.payment_terms_days,
@@ -1279,7 +1327,7 @@ def reset_demo_data(db: Session = Depends(get_db)) -> dict:
         select(ProcessingRun.id).where(
             ProcessingRun.status.in_([RunStatus.PENDING, RunStatus.RUNNING])
         )
-    ).scalar_one_or_none()
+    ).scalars().first()
     if active is not None:
         raise HTTPException(status_code=409, detail=f"Cannot reset while run #{active} is still active.")
 

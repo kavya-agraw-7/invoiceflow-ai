@@ -25,6 +25,7 @@ class Settings(BaseSettings):
     gemini_fallback_models: str = "gemini-3.5-flash-lite"
     max_pdf_pages: int = 15
     test_mode: bool = False
+    extraction_cache_enabled: bool = True
 
     # Optional persistent volume directory (e.g., /data on Railway)
     data_dir: Optional[Path] = None
@@ -38,7 +39,7 @@ class Settings(BaseSettings):
     tolerance_hold_pct: Decimal = Decimal("10.0")
     tax_rounding_tolerance: Decimal = Decimal("0.05")
     max_future_invoice_days: int = 7
-    max_invoice_age_days: int = 365
+    max_invoice_age_days: int = 730
 
     # Demo utility toggle (set false in shared environments)
     enable_demo_reset: bool = True

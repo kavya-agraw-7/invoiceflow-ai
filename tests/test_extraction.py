@@ -140,7 +140,7 @@ def make_pdf(tmp_path: Path) -> Callable[[str], Path]:
 
 @pytest.fixture
 def sample_pdf(make_pdf: Callable[[str], Path]) -> Path:
-    return make_pdf("valid_invoice.pdf")
+    return make_pdf("01_valid_invoice.pdf")
 
 
 @patch("app.services.extraction.genai.Client")
@@ -154,12 +154,12 @@ def test_offline_valid_invoice_returns_schema_without_api_call(
     assert extractor.last_model_used == "deterministic_fixture"
     assert isinstance(result, InvoiceExtractionResult)
     assert result.invoice_number.value == "INV-2026-0042"
-    assert result.vendor_name.value == "Apex Cloud Infrastructure Inc."
-    assert result.purchase_order_number.value == "PO-2026-1001"
+    assert result.vendor_name.value == "Meridian Data Analytics Corp"
+    assert result.purchase_order_number.value == "PO-2026-1003"
     assert result.currency.value == "USD"
-    assert result.subtotal.value == 25000.00
-    assert result.tax_amount.value == 2000.00
-    assert result.total_amount.value == 27000.00
+    assert result.subtotal.value == 10000.00
+    assert result.tax_amount.value == 800.00
+    assert result.total_amount.value == 10800.00
     assert len(result.line_items) == 1
 
 
@@ -185,7 +185,9 @@ def test_offline_scanned_invoice_flags_low_confidence_fields(
     result = extractor.extract_from_pdf(make_pdf("scanned_blurry.pdf"))
 
     mock_client_cls.assert_not_called()
-    assert result.invoice_number.confidence == "LOW"
+    assert result.invoice_number.value is None
+    assert result.invoice_number.confidence == "MISSING"
+    assert result.purchase_order_number.value is None
     assert result.invoice_number.needs_review is True
     assert result.vendor_tax_id.value is None
     assert result.vendor_tax_id.needs_review is True
@@ -574,3 +576,10 @@ def test_unexpected_runtime_error_maps_to_extraction_failed(
 
     assert exc_info.value.code == "EXTRACTION_FAILED"
     assert exc_info.value.retryable is False
+
+
+def test_test_mode_never_invents_data_for_unknown_pdf(make_pdf: Callable[[str], Path]) -> None:
+    extractor = GeminiInvoiceExtractor(test_mode=True)
+    with pytest.raises(ExtractionError) as exc_info:
+        extractor.extract_from_pdf(make_pdf("someone_elses_invoice.pdf"))
+    assert exc_info.value.code == "NO_TEST_FIXTURE"

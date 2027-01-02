@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useState } from "react";
 import { RefreshCw, X } from "lucide-react";
 import { api, formatMoney, formatTime } from "../api.ts";
-import type { PurchaseOrder, PurchaseOrderDetail } from "../types.ts";
+import type { PurchaseOrder, PurchaseOrderDetail, Vendor } from "../types.ts";
 import { StatusBadge } from "../components/StatusBadge.tsx";
 
 export function PurchaseOrdersPage() {
   const [orders, setOrders] = useState<PurchaseOrder[]>([]);
+  const [vendors, setVendors] = useState<Vendor[]>([]);
   const [selectedId, setSelectedId] = useState<number | null>(null);
   const [selected, setSelected] = useState<PurchaseOrderDetail | null>(null);
   const [loading, setLoading] = useState(true);
@@ -16,8 +17,9 @@ export function PurchaseOrdersPage() {
     setLoading(true);
     setError(null);
     try {
-      const res = await api.listPurchaseOrders();
+      const [res, vendorRes] = await Promise.all([api.listPurchaseOrders(), api.listVendors()]);
       setOrders(res.purchase_orders);
+      setVendors(vendorRes.vendors);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to load purchase orders.");
     } finally {
@@ -66,7 +68,7 @@ export function PurchaseOrdersPage() {
     <div className="space-y-6">
       <div className="flex items-center justify-between gap-3">
         <div>
-          <h1 className="text-xl font-semibold text-slate-900">Purchase Orders</h1>
+          <h1 className="text-xl font-semibold text-slate-900">Purchase Orders & Vendors</h1>
           <p className="text-sm text-slate-500">
             Track cumulative invoiced totals, remaining balances, and ledger commits.
           </p>
@@ -133,6 +135,9 @@ export function PurchaseOrdersPage() {
                       </td>
                       <td className="px-4 py-3 font-medium text-slate-900">
                         {formatMoney(po.total_amount, po.currency)}
+                        <div className="text-xs font-normal text-slate-400">
+                          {po.tax_rate === null ? "Tax: not fixed" : `Tax: ${po.tax_rate}%`}
+                        </div>
                       </td>
                       <td className="px-4 py-3 text-slate-700">
                         <div className="flex items-center justify-between gap-2 text-xs">
@@ -174,6 +179,38 @@ export function PurchaseOrdersPage() {
           </table>
         </div>
       </div>
+
+      <section className="rounded-xl border border-slate-200 bg-white">
+        <h2 className="border-b border-slate-200 px-5 py-3.5 text-sm font-semibold text-slate-900">
+          Approved Vendor Master
+        </h2>
+        <div className="overflow-x-auto">
+          <table className="w-full text-left text-sm">
+            <thead>
+              <tr className="border-b border-slate-200 bg-slate-50 text-xs text-slate-500">
+                <th className="px-5 py-2.5 font-medium">Vendor</th>
+                <th className="px-4 py-2.5 font-medium">Also known as</th>
+                <th className="px-4 py-2.5 font-medium">Tax ID</th>
+                <th className="px-4 py-2.5 font-medium">Terms</th>
+                <th className="px-5 py-2.5 font-medium">Status</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              {vendors.map((v) => (
+                <tr key={v.id}>
+                  <td className="px-5 py-3 font-medium text-slate-900">{v.name}</td>
+                  <td className="px-4 py-3 text-xs text-slate-500">{v.aliases.join(", ") || "—"}</td>
+                  <td className="px-4 py-3 font-mono text-xs text-slate-700">{v.tax_id ?? "—"}</td>
+                  <td className="px-4 py-3 text-slate-700">Net {v.payment_terms_days}</td>
+                  <td className="px-5 py-3">
+                    <StatusBadge value={v.status} />
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </section>
 
       {selectedId !== null && (
         <div
