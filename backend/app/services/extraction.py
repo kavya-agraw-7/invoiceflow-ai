@@ -1,6 +1,7 @@
 from io import BytesIO
 from pathlib import Path
 import re
+import logging
 import time
 from typing import Dict, List, Optional, Tuple
 
@@ -39,6 +40,9 @@ RULES:
 _PLACEHOLDER_KEYS = {"", "your_gemini_api_key_here", "your_api_key_here"}
 _NETWORK_ERROR_TOKENS = ("connection", "timeout", "dns", "network", "ssl", "unreachable")
 _FENCE_RE = re.compile(r"^```(?:json)?\s*|\s*```$", re.IGNORECASE)
+
+
+logger = logging.getLogger(__name__)
 
 
 class ExtractionError(Exception):
@@ -103,13 +107,15 @@ class GeminiInvoiceExtractor:
         model: Optional[str] = None,
         test_mode: Optional[bool] = None,
         fallback_models: Optional[List[str]] = None,
-        retry_delay_sec: float = 0.25,
+        retry_delay_sec: float = 1.5,
+        max_retry_rounds: int = 3,
     ):
         self.api_key = settings.gemini_api_key if api_key is None else api_key
         self.model = settings.gemini_model if model is None else model
         self.test_mode = settings.test_mode if test_mode is None else test_mode
         self.fallback_models = settings.fallback_model_list if fallback_models is None else fallback_models
         self.retry_delay_sec = retry_delay_sec
+        self.max_retry_rounds = max(1, max_retry_rounds)
         self.last_model_used: Optional[str] = None
         self.last_pdf_info: Dict[str, object] = {}
 
@@ -167,43 +173,73 @@ class GeminiInvoiceExtractor:
         )
 
         candidates = self._model_candidates()
+        round_candidates = list(candidates)
         last_error: Optional[ExtractionError] = None
         response = None
         used_model = candidates[0]
 
-        for idx, candidate_model in enumerate(candidates):
-            try:
-                response = client.models.generate_content(
-                    model=candidate_model,
-                    contents=[pdf_part, "Extract all structured invoice fields from this PDF document."],
-                    config=config,
-                )
-                used_model = candidate_model
-                last_error = None
-                break
-            except genai_errors.APIError as exc:
-                classified = self._classify_api_error(exc)
-                last_error = classified
-                if classified.code in ("QUOTA_EXCEEDED", "PROVIDER_UNAVAILABLE") and idx < len(candidates) - 1:
-                    if self.retry_delay_sec > 0:
-                        time.sleep(self.retry_delay_sec * (idx + 1))
-                    continue
-                raise classified from exc
-            except (ConnectionError, TimeoutError, OSError) as exc:
-                raise ExtractionError(
-                    code="NETWORK_ERROR",
-                    message=f"Network error while contacting Gemini API: {exc}",
-                    retryable=True,
-                ) from exc
-            except Exception as exc:
-                lowered = str(exc).lower()
-                if any(token in lowered for token in _NETWORK_ERROR_TOKENS):
+        for round_idx in range(self.max_retry_rounds):
+            next_round_candidates: List[str] = []
+            for idx, candidate_model in enumerate(round_candidates):
+                try:
+                    response = client.models.generate_content(
+                        model=candidate_model,
+                        contents=[pdf_part, "Extract all structured invoice fields from this PDF document."],
+                        config=config,
+                    )
+                    used_model = candidate_model
+                    last_error = None
+                    break
+                except genai_errors.APIError as exc:
+                    classified = self._classify_api_error(exc)
+                    last_error = classified
+                    logger.warning(
+                        "Gemini extraction failed (round %d/%d, model=%s, code=%s): %s",
+                        round_idx + 1,
+                        self.max_retry_rounds,
+                        candidate_model,
+                        classified.code,
+                        classified.message,
+                    )
+                    if classified.code == "PROVIDER_UNAVAILABLE":
+                        next_round_candidates.append(candidate_model)
+                    if classified.code in ("QUOTA_EXCEEDED", "PROVIDER_UNAVAILABLE") and idx < len(round_candidates) - 1:
+                        if self.retry_delay_sec > 0:
+                            time.sleep(self.retry_delay_sec)
+                        continue
+                    if classified.code not in ("QUOTA_EXCEEDED", "PROVIDER_UNAVAILABLE"):
+                        raise classified from exc
+                except (ConnectionError, TimeoutError, OSError) as exc:
                     raise ExtractionError(
                         code="NETWORK_ERROR",
-                        message=f"Network failure while contacting Gemini API: {exc}",
+                        message=f"Network error while contacting Gemini API: {exc}",
                         retryable=True,
                     ) from exc
-                raise ExtractionError(code="EXTRACTION_FAILED", message=f"Unexpected Gemini extraction error: {exc}") from exc
+                except Exception as exc:
+                    lowered = str(exc).lower()
+                    if any(token in lowered for token in _NETWORK_ERROR_TOKENS):
+                        raise ExtractionError(
+                            code="NETWORK_ERROR",
+                            message=f"Network failure while contacting Gemini API: {exc}",
+                            retryable=True,
+                        ) from exc
+                    raise ExtractionError(code="EXTRACTION_FAILED", message=f"Unexpected Gemini extraction error: {exc}") from exc
+
+            if response is not None:
+                break
+            if not next_round_candidates or round_idx == self.max_retry_rounds - 1:
+                break
+            round_candidates = next_round_candidates
+            if self.retry_delay_sec > 0:
+                backoff = self.retry_delay_sec * (2 ** round_idx)
+                logger.warning(
+                    "Gemini candidates temporarily unavailable; retrying %s in %.1fs (round %d/%d)",
+                    round_candidates,
+                    backoff,
+                    round_idx + 2,
+                    self.max_retry_rounds,
+                )
+                time.sleep(backoff)
 
         if last_error is not None:
             raise last_error
